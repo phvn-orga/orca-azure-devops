@@ -1,0 +1,3 @@
+node_modules/
+# Written by Orca when it loads the plugin, and by scripts/test-orca.mjs
+.orca/

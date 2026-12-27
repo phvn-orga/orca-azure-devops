@@ -1,0 +1,62 @@
+# orca-azure-devops
+
+An [Orca](https://github.com/stablyai/orca) panel that shows an Azure Boards board beside your agents: one band per column of the board, your work items and the team's, and moving an item from column to column.
+
+Orca reads pull requests from Azure DevOps but not its work items, and a plugin cannot add a source to Orca's own Tasks view. This panel fills the gap in the right sidebar.
+
+## What you see
+
+| Part | Content |
+|---|---|
+| **Head** | The team and the board shown; pick another board of the team, or another organization, project or team. The team's current sprint, when one runs. |
+| **Tabs** | **Me**, **Team** (everyone else, and nobody) and **All**, each with its count over the whole board. |
+| **Columns** | One band per column, built from the board's own definition, so any process and any column layout show as they are. Empty columns, the first one (the backlog) and the last one start folded. The last column keeps the items that reached it within 14 days, as a board does. |
+| **Rows** | Type, title, number, area, how long since it changed, who has it. A column loads 20 rows at a time. |
+| **A row unfolded** | Where the item stands on the board, a list to move it to another column, and a link to open it in Azure DevOps. |
+| **Status bar** | The organization and project, when the board was read, and a button to read it again. While the panel is open it reads the board again every three minutes. |
+
+The panel takes the colours of your Orca theme, and speaks French when Orca does.
+
+Moving an item sets the board's column and the state that column takes for the item's type. A column that takes no item of that type is greyed out. If the item changed meanwhile, the move is refused rather than overwriting the change.
+
+## Requirements
+
+- Orca 1.4.291 or later, on Linux or Windows.
+- Access to an Azure DevOps organization, through one of:
+  - the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), signed in with `az login`;
+  - a [personal access token](https://learn.microsoft.com/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate) with the **Work Items (Read & write)** scope, typed in the panel. Orca keeps it in its encrypted secrets, which needs a system keyring.
+
+## Install
+
+```bash
+orca-ide plugin install https://github.com/phvn-orga/orca-azure-devops --ref main
+```
+
+`--ref main` lets `orca-ide plugin update` follow new versions. Orca asks you to approve what the plugin may do. On Windows the CLI is `orca`.
+
+Open the **Azure Boards** panel in the right sidebar, then pick the organization, project and team.
+
+## How it reads the board
+
+The worker asks the Azure CLI for a token when it needs one (`az account get-access-token`), keeps it in memory only, and falls back to the saved personal access token. Neither is logged nor sent to the panel.
+
+For the board shown, it reads the board's columns, the team's area and backlog iteration, then one WIQL query per column, which returns ids only. Rows are read as the panel opens columns, 200 at most per call, and kept until the next fresh read.
+
+## Develop
+
+The panel and the worker are TypeScript that Orca loads without a build step.
+
+```bash
+orca-ide plugin types .          # Orca's typings, in .orca/types
+orca-ide plugin test .           # the tests
+orca-ide plugin dev load .       # load this folder into Orca
+node tests/harness.mjs           # the panel in a browser, on invented data: http://127.0.0.1:4871/
+```
+
+The harness takes `theme` (dark, light), `lang` (en, fr), `width`, `scene` (board, setup, signin, problem) and `slow` in its address.
+
+Without Orca installed, as in the CI, `node scripts/test-orca.mjs <a checkout of stablyai/orca>` writes the typings and runs the tests from Orca's repository.
+
+## License
+
+MIT. Geist is under the SIL Open Font License (`assets/Geist-OFL.txt`); the icons are [Lucide](https://lucide.dev)'s, under the ISC license.
