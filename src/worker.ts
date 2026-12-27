@@ -1,0 +1,223 @@
+// The plugin's worker: it signs in to Azure DevOps, reads the board the panel
+// shows and moves its items. The panel asks; nothing runs while no panel does,
+// and Orca stops the worker when it stays idle.
+//
+// A board is read whole once (its definition and every column's ids, which
+// cost little), then its rows page by page as the panel opens columns. What is
+// read is kept for the next asks; `board` with `fresh` reads it all again.
+
+import type { OrcaWorkerApi } from 'orca/worker'
+
+import './protocol'
+import { basicHeader, createAuth } from './auth'
+import { AzureError, createAzure, organizationName } from './azure'
+import type { Fetch, Raw } from './azure'
+import { columnQuery, defOf, fieldsOf, itemOf, mineQuery, movePatch } from './board'
+import type { BoardDef } from './board'
+import type { Board, Item, Place, Problem, Protection, Result, Scope } from './model'
+import { runCli } from './run'
+
+/** What the worker reaches the world through; the tests give their own. */
+export const SOURCES: { fetch: Fetch; run: typeof runCli; now: () => number } = {
+  fetch: (url, init) => fetch(url, init),
+  run: runCli,
+  now: Date.now,
+}
+
+/** A board read this recently is shown again without reading it. */
+export const KEEP_MS = 60_000
+export const PLACE_KEY = 'place'
+
+type Snapshot = {
+  key: string
+  def: BoardDef
+  board: Board
+  /** Each column's ids, newest change first. */
+  ids: Map<string, number[]>
+  mine: Set<number>
+}
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+
+export const isPlace = (v: unknown): v is Place => {
+  const p = v as Partial<Place> | null
+  return !!p && isText(p.organization) && isText(p.project) && isText(p.team) && (p.board === null || isText(p.board))
+}
+
+/** `#rrggbb` from what Azure DevOps gives, such as `CC293D`. */
+export const colourOf = (raw: string | undefined) => (raw && /^[0-9a-f]{6}$/i.test(raw) ? `#${raw.toLowerCase()}` : '#808080')
+
+/** The sprint a team is in today, if one runs now. */
+export const sprintOf = (iteration: Raw['iteration'] | null, now: number): string | null => {
+  const start = Date.parse(iteration?.attributes?.startDate ?? '')
+  const finish = Date.parse(iteration?.attributes?.finishDate ?? '')
+  if (!iteration || Number.isNaN(finish)) return null
+  // A sprint's finish date is its last day.
+  return (Number.isNaN(start) || start <= now) && now < finish + 24 * 3600_000 ? iteration.name : null
+}
+
+let stop: () => void = () => {}
+
+export function deactivate() {
+  stop()
+}
+
+export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
+  const auth = createAuth({ run: sources.run, secrets: orca.secrets, now: sources.now })
+  const azure = createAzure({ fetch: sources.fetch, auth })
+  const details = new Map<number, Item>()
+  let snapshot: Snapshot | null = null
+  let reading: { key: string; done: Promise<Snapshot> } | null = null
+  let isStopped = false
+  stop = () => void (isStopped = true)
+
+  async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
+    try {
+      return { ok: true, value: await work() }
+    } catch (e) {
+      if (e instanceof AzureError) return { ok: false, problem: e.problem }
+      if (!isStopped) orca.log(`Unexpected failure: ${e instanceof Error ? e.message : String(e)}`)
+      return { ok: false, problem: { kind: 'refused', detail: e instanceof Error ? e.message : String(e) } }
+    }
+  }
+
+  const fail = (problem: Problem): never => {
+    throw new AzureError(problem)
+  }
+
+  async function savedPlace(): Promise<Place | null> {
+    const kept = await orca.storage.get(PLACE_KEY).catch(() => null)
+    return isPlace(kept) ? kept : null
+  }
+
+  async function read(place: Place, key: string): Promise<Snapshot> {
+    const { organization: o, project: p, team: t } = place
+    const boards = await azure.boards(o, p, t)
+    const id = boards.find(b => b.id === place.board)?.id ?? boards[0]?.id ?? fail({ kind: 'missing', detail: 'board' })
+    const [raw, fields, settings, iteration, types] = await Promise.all([
+      azure.board(o, p, t, id),
+      azure.teamFields(o, p, t),
+      azure.teamSettings(o, p, t),
+      azure.currentIteration(o, p, t).catch(() => null),
+      azure.types(o, p),
+    ])
+    const def = defOf(p, raw, fields, settings)
+    const [mine = [], ...lists] = await Promise.all([azure.wiql(o, p, t, mineQuery(def)), ...def.columns.map(c => azure.wiql(o, p, t, columnQuery(def, c.name)))])
+    const mineSet = new Set(mine)
+    const ids = new Map(def.columns.map((c, i) => [c.name, lists[i] ?? []]))
+    const colourByType = new Map(types.map(ty => [ty.name, colourOf(ty.color)]))
+    const board: Board = {
+      place: { ...place, board: raw.id },
+      name: raw.name,
+      boards,
+      columns: def.columns.map(c => {
+        const all = ids.get(c.name) ?? []
+        const own = all.filter(n => mineSet.has(n)).length
+        return { name: c.name, stateOf: c.stateOf, total: { mine: own, team: all.length - own, all: all.length } }
+      }),
+      colours: Object.fromEntries(def.types.map(ty => [ty, colourByType.get(ty) ?? colourOf(undefined)])),
+      iteration: sprintOf(iteration, sources.now()),
+      readAt: sources.now(),
+    }
+    details.clear()
+    return { key, def, board, ids, mine: mineSet }
+  }
+
+  /** The board shown: the copy kept when it is recent enough, else read again, once however many ask. */
+  async function current(maxAge: number): Promise<Snapshot> {
+    const place = (await savedPlace()) ?? fail({ kind: 'missing', detail: 'place' })
+    const key = JSON.stringify(place)
+    if (snapshot?.key === key && sources.now() - snapshot.board.readAt < maxAge) return snapshot
+    if (reading?.key === key) return reading.done
+    const done = read(place, key)
+    reading = { key, done }
+    try {
+      const got = await done
+      // A read for a board shown no longer is dropped.
+      if (reading?.done === done) snapshot = got
+      return got
+    } finally {
+      if (reading?.done === done) reading = null
+    }
+  }
+
+  const inScope = (snap: Snapshot, scope: Scope) => (id: number) => scope === 'all' || snap.mine.has(id) === (scope === 'mine')
+
+  const { panels } = orca
+
+  panels.handle('connection', async () => {
+    const protection: Protection | null = orca.host.has('secrets.protection') ? ((await orca.host.call('secrets.protection', {}).catch(() => null))?.status ?? null) : null
+    return { auth: await auth.kind(), protection, place: await savedPlace() }
+  })
+
+  panels.handle('token.save', ({ organization, token }) =>
+    attempt(async () => {
+      const name = organizationName(organization)
+      if (!isText(name) || !isText(token)) fail({ kind: 'refused', detail: 'empty' })
+      if (!(await azure.check(name, basicHeader(token.trim())))) fail({ kind: 'auth', detail: 'pat' })
+      await auth.saveToken(token.trim()).catch(() => fail({ kind: 'refused', detail: 'keyring' }))
+      snapshot = null
+      return null
+    }),
+  )
+
+  panels.handle('token.forget', () =>
+    attempt(async () => {
+      await auth.forgetToken()
+      snapshot = null
+      return null
+    }),
+  )
+
+  panels.handle('organizations', () => attempt(() => azure.organizations()))
+  panels.handle('projects', ({ organization }) => attempt(() => azure.projects(organizationName(organization))))
+  panels.handle('teams', ({ organization, project }) => attempt(() => azure.teams(organizationName(organization), project)))
+  panels.handle('boards', ({ organization, project, team }) => attempt(() => azure.boards(organizationName(organization), project, team)))
+
+  panels.handle('place.set', place =>
+    attempt(async () => {
+      const next = { ...place, organization: organizationName(place?.organization ?? '') }
+      if (!isPlace(next)) fail({ kind: 'refused', detail: 'place' })
+      await orca.storage.set(PLACE_KEY, next)
+      return null
+    }),
+  )
+
+  panels.handle('board', input => attempt(async () => (await current(input?.fresh ? 0 : KEEP_MS)).board))
+
+  panels.handle('items', ({ column, scope, count }) =>
+    attempt(async () => {
+      const snap = await current(Infinity)
+      const shown = (snap.ids.get(column) ?? []).filter(inScope(snap, scope))
+      const wanted = shown.slice(0, Math.max(0, Math.min(count, shown.length)))
+      const missing = wanted.filter(id => !details.has(id))
+      if (missing.length) {
+        const { organization: o, project: p } = snap.board.place
+        for (const raw of await azure.items(o, p, missing, fieldsOf(snap.def))) details.set(raw.id, itemOf(raw, snap.def, snap.board.place, snap.mine))
+      }
+      return { items: wanted.flatMap(id => details.get(id) ?? []), total: shown.length }
+    }),
+  )
+
+  panels.handle('item.move', ({ id, column }) =>
+    attempt(async () => {
+      const snap = await current(Infinity)
+      const { organization: o, project: p } = snap.board.place
+      const item = details.get(id) ?? fail({ kind: 'missing', detail: String(id) })
+      const patch = movePatch(snap.def, item, column) ?? fail({ kind: 'refused', detail: 'type' })
+      const moved = itemOf(await azure.update(o, p, id, patch), snap.def, snap.board.place, snap.mine)
+      details.set(id, moved)
+      // The item leaves its column and heads the new one, as the newest change.
+      for (const [name, list] of snap.ids) snap.ids.set(name, name === moved.column ? [id, ...list.filter(n => n !== id)] : list.filter(n => n !== id))
+      snap.board = {
+        ...snap.board,
+        columns: snap.board.columns.map(c => {
+          const all = snap.ids.get(c.name) ?? []
+          const own = all.filter(n => snap.mine.has(n)).length
+          return { ...c, total: { mine: own, team: all.length - own, all: all.length } }
+        }),
+      }
+      return moved
+    }),
+  )
+}

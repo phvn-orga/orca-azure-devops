@@ -1,0 +1,39 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "azure-boards",
+  "name": "Azure Boards",
+  "version": "0.1.0",
+  "description": "An Azure Boards board beside your agents: its columns as the board defines them, your work items and the team's, and moving them from column to column.",
+  "license": "MIT",
+  "repository": "https://github.com/phvn-orga/orca-azure-devops",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "board",
+        "title": "Azure Boards",
+        "icon": {
+          "path": "M6 5v11 M12 5v6 M18 5v14",
+          "mode": "stroke"
+        },
+        "entry": "src/panel.ts",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "secrets:own"
+    }
+  ]
+}
