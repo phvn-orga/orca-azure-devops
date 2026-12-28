@@ -119,6 +119,7 @@ export function sampleWorker(now: number, options: { scene?: string; slowMs?: nu
       Object.assign(item, { column, state, changedAt: Date.now(), rev: item.rev + 1 })
       return ok(item)
     },
+    'item.open': () => ok(null),
     'item.targets': () => targets,
     'item.send': ({ id: handed, to }: { id: number; to: SendTo }) => {
       const agent = to.kind === 'agent' ? targets.agents.find(a => a.terminalId === to.terminalId) : undefined

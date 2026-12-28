@@ -40,7 +40,6 @@ window.orca = {
   on: (event, handler) => ((heard[event] = handler), { dispose() {} }),
   plugin: { request: (name, input) => worker.request(name, input), on: worker.on },
   storage: { get: async key => kept[key] ?? null, set: async (key, value) => void (kept[key] = value) },
-  shell: { openExternal: async url => (console.log('open', url), { opened: true }) },
 }
 await import('/src/panel.ts')
 </script></body></html>`

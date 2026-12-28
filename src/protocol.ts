@@ -24,6 +24,8 @@ declare module 'orca' {
     items: { input: { column: string; scope: Scope; count: number }; output: Result<Page> }
     /** Moves an item to a column of the board, and to the state the column takes for its type. */
     'item.move': { input: { id: number; column: string }; output: Result<Item> }
+    /** Opens an item's page in a tab of Orca's own browser, in the focused workspace. */
+    'item.open': { input: { id: number }; output: Result<null> }
     /** What the send menu offers now. */
     'item.targets': { output: SendTargets }
     /** Hands an item to an agent and keeps where it went. */

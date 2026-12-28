@@ -12,7 +12,7 @@ Orca reads pull requests from Azure DevOps but not its work items, and a plugin 
 | **Tabs** | **Me**, **Team** (everyone else, and nobody) and **All**, each with its count over the whole board. |
 | **Columns** | One band per column, built from the board's own definition, so any process and any column layout show as they are. Empty columns, the first one (the backlog) and the last one start folded. The last column keeps the items that reached it within 14 days, as a board does. |
 | **Rows** | Type, title, number, area, how long since it changed, who has it. A column loads 20 rows at a time. |
-| **A row unfolded** | Where the item stands on the board, a list to move it to another column, and a link to open it in Azure DevOps. |
+| **A row unfolded** | Where the item stands on the board, a list to move it to another column, and a link to open its Azure DevOps page in Orca's browser. |
 | **The robot on a row** | Hands the item to an agent. Once handed over, the row names the agent or the workspace it went to, and a press on that name shows it. |
 | **Status bar** | The organization and project, when the board was read, and a button to read it again. While the panel is open it reads the board again every three minutes. |
 

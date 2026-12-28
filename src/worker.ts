@@ -16,7 +16,7 @@ import type { Fetch, Raw } from './azure'
 import { columnQuery, defOf, fieldsOf, itemOf, mineQuery, movePatch } from './board'
 import type { BoardDef } from './board'
 import type { Board, Item, Place, Problem, Protection, Result, Scope } from './model'
-import { runCli } from './run'
+import { orcaCli, runCli } from './run'
 import { createSend } from './send'
 
 /** What the worker reaches the world through; the tests give their own. */
@@ -233,6 +233,17 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
       }
       keepSent(snap)
       return moved
+    }),
+  )
+
+  panels.handle('item.open', ({ id }) =>
+    attempt(async () => {
+      const { url } = details.get(id) ?? fail({ kind: 'missing', detail: String(id) })
+      const workspaceId = (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId ?? fail({ kind: 'orca', detail: 'noWorkspace' })
+      // No host method opens a tab of Orca's browser: its CLI does.
+      const selector = workspaceId.startsWith('folder:') ? workspaceId : `id:${workspaceId}`
+      const ran = await sources.run(orcaCli(), ['browser', 'tab', 'create', '--url', url, '--worktree', selector, '--focus', '--json'])
+      return ran.code === 0 ? null : fail({ kind: 'orca', detail: ran.stderr.trim() || ran.stdout.trim() || 'browser' })
     }),
   )
 

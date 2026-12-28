@@ -25,7 +25,6 @@ export type BoardView = {
   sending: Sending | null
   isMenuOpen: boolean
   isReading: boolean
-  canOpenLinks: boolean
 }
 
 const attr = (name: string, value: string) => ` ${name}="${esc(value)}"`
@@ -69,7 +68,7 @@ export const detail = (v: BoardView, item: Item) => {
     .map(c => `<option${attr('value', c.name)}${c.name === item.column ? ' selected' : ''}${c.stateOf[item.type] ? '' : ' disabled'}>${esc(c.name)}</option>`)
     .join('')
   const isMoving = v.moving.has(item.id)
-  const link = v.canOpenLinks ? `<button class="lk" data-a="link" data-id="${item.id}" data-f="lk-${item.id}">${esc(words.open)}${icon('external-link', 12, 2)}</button>` : ''
+  const link = `<button class="lk" data-a="link" data-id="${item.id}" data-f="lk-${item.id}">${esc(words.open)}${icon('external-link', 12, 2)}</button>`
   return `<div class="det" data-body="it-${item.id}"><div class="seg" role="img"${attr('aria-label', words.position(at + 1, columns.length))}>${segments}</div><div class="acts"><select class="sel" data-a="move" data-id="${item.id}" data-f="mv-${item.id}"${attr('data-sel', item.column)}${attr('aria-label', words.column)}${isMoving ? ' disabled' : ''}>${options}</select>${isMoving ? '<span class="sp mu"></span>' : `<span class="mu">${at + 1} / ${columns.length}</span>`}${link}</div></div>`
 }
 

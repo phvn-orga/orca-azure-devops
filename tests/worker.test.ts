@@ -12,13 +12,13 @@ const signedIn: Ran = { code: 0, stdout: JSON.stringify({ accessToken: 'cli-toke
 const noCli: Ran = { code: null, stdout: '', stderr: 'az: not found', isMissing: true }
 
 /** The worker in a stand-in Orca, over a stand-in Azure DevOps. */
-const start = async (options: { cli?: Ran; storage?: MockHostOptions['storage']; secrets?: Record<string, string>; devops?: ReturnType<typeof fakeDevOps>; clock?: { now: number } } = {}) => {
+const start = async (options: { cli?: Ran; storage?: MockHostOptions['storage']; secrets?: Record<string, string>; devops?: ReturnType<typeof fakeDevOps>; clock?: { now: number }; workspaceId?: string; browser?: Ran } = {}) => {
   const devops = options.devops ?? fakeDevOps()
   const clock = options.clock ?? { now: NOW }
   const ran: string[][] = []
-  const host = mockHost({ storage: options.storage ?? { [PLACE_KEY]: PLACE }, secrets: options.secrets, results: { 'secrets.protection': { status: 'os-keyring' } } })
+  const host = mockHost({ storage: options.storage ?? { [PLACE_KEY]: PLACE }, secrets: options.secrets, results: { 'secrets.protection': { status: 'os-keyring' }, 'workspace.readContext': options.workspaceId ? { workspaceId: options.workspaceId, branch: 'main', displayName: 'shop', terminals: [] } : null } })
   const worker = await mountWorker(
-    { default: orca => activate(orca, { fetch: devops.fetch, run: async (command, args) => (ran.push([command, ...args]), options.cli ?? signedIn), now: () => clock.now }) },
+    { default: orca => activate(orca, { fetch: devops.fetch, run: async (command, args) => (ran.push([command, ...args]), args[0] === 'browser' ? (options.browser ?? { ...signedIn, stdout: '{}' }) : (options.cli ?? signedIn)), now: () => clock.now }) },
     { host },
   )
   return { worker, devops, ran, host, clock }
@@ -188,6 +188,23 @@ test('shows another board once picked, and refuses a place that names none', asy
 test('without a place, says no board is chosen', async () => {
   const { worker } = await start({ storage: {} })
   assert.deepEqual(await worker.request('board', {}), { ok: false, problem: { kind: 'missing', detail: 'place' } })
+})
+
+test('opens an item in Orca’s browser, in the focused workspace', async () => {
+  const open = async (options: { workspaceId?: string; browser?: Ran }) => {
+    const { worker, ran } = await start(options)
+    const [item] = (unwrap(await worker.request('items', { column: 'Doing', scope: 'all', count: 1 })) as Page).items
+    return { item: item!, got: await worker.request('item.open', { id: item!.id }), args: ran.find(r => r[1] === 'browser')?.slice(1) }
+  }
+  const tree = await open({ workspaceId: 'r1::/shop' })
+  assert.deepEqual(tree.got, { ok: true, value: null })
+  assert.deepEqual(tree.args, ['browser', 'tab', 'create', '--url', tree.item.url, '--worktree', 'id:r1::/shop', '--focus', '--json'])
+  assert.equal((await open({ workspaceId: 'folder:f1' })).args?.[6], 'folder:f1')
+  const none = await open({})
+  assert.deepEqual(none.got, { ok: false, problem: { kind: 'orca', detail: 'noWorkspace' } })
+  assert.equal(none.args, undefined)
+  const refused = await open({ workspaceId: 'r1::/shop', browser: { code: 1, stdout: '', stderr: 'no window', isMissing: false } })
+  assert.deepEqual(refused.got, { ok: false, problem: { kind: 'orca', detail: 'no window' } })
 })
 
 test('small helpers', () => {

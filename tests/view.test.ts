@@ -57,7 +57,6 @@ const view = (more: Partial<BoardView> = {}): BoardView => ({
   sending: null,
   isMenuOpen: false,
   isReading: false,
-  canOpenLinks: true,
   ...more,
 })
 
@@ -111,7 +110,6 @@ test('an open row: its place on the board, the columns it may move to, and its l
   // A bug cannot go where the board takes no bug.
   const bug = row(view({ openItems: new Set([8]) }), item(8))
   assert.match(bug, /<option value="Doing" disabled>/)
-  assert.ok(!row(view({ openItems: new Set([8]), canOpenLinks: false }), item(8)).includes('Open in Azure DevOps'))
   assert.match(row(view({ openItems: new Set([8]), moving: new Set([8]) }), item(8)), /<select[^>]* disabled>/)
 })
 

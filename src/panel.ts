@@ -100,7 +100,6 @@ function drawNow() {
           sending,
           isMenuOpen,
           isReading,
-          canOpenLinks: !!orca.shell,
         })
       : mode === 'setup' && form
         ? setupView(words, form)
@@ -278,6 +277,11 @@ async function sendTo(to: SendTo, name: string) {
   const got = await ask(orca.plugin.request('item.send', { id, to }))
   if (got.ok) toast(words.sent(name), true)
   else toast(words.notSent(id, sayProblem(got.problem, words)))
+}
+
+async function openItem(id: number) {
+  const got = await ask(orca.plugin.request('item.open', { id }))
+  if (!got.ok) toast(sayProblem(got.problem, words))
 }
 
 async function showSent(id: number) {
@@ -458,11 +462,8 @@ function onClick(e: MouseEvent) {
       if (column === undefined) return
       return void loadPage(column, (pages.get(pageKey(column))?.items.length ?? 0) + PAGE)
     }
-    case 'link': {
-      const item = itemById(Number(id))
-      if (item) void orca.shell?.openExternal(item.url).catch(() => {})
-      return
-    }
+    case 'link':
+      return void openItem(Number(id))
     case 'refresh':
       return void loadBoard(true)
     case 'menu':
