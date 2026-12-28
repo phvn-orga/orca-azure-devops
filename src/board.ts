@@ -4,7 +4,7 @@
 
 import { itemUrl } from './azure'
 import type { Raw } from './azure'
-import type { Item, Place } from './model'
+import type { Field, Item, Place } from './model'
 import { RECENT_DAYS } from './model'
 
 export type BoardDef = {
@@ -20,7 +20,11 @@ export type BoardDef = {
   area: string
   /** The team's backlog iteration, as WIQL names it; null when it is the whole project. */
   iterationPath: string | null
+  /** The short fields each type's form shows, in the order the panel lists them. */
+  forms: Record<string, FormField[]>
 }
+
+export type FormField = Pick<Field, 'name' | 'label' | 'isDate'>
 
 /** A WIQL string literal. */
 export const quote = (text: string) => `'${text.replace(/'/g, "''")}'`
@@ -46,7 +50,37 @@ export const areaOf = (fields: Raw['teamFields']) => {
   return each.length ? `(${each.join(' OR ')})` : '[System.Id] > 0'
 }
 
-export const defOf = (project: string, board: Raw['board'], fields: Raw['teamFields'], settings: Raw['teamSettings']): BoardDef => {
+/** Form controls that hold a short value; the others hold long texts, links and the discussion. */
+const SHORT_CONTROLS = new Set(['FieldControl', 'DateTimeControl', 'WorkItemClassificationControl'])
+/** What a row already shows, or what says nothing more than the state. */
+const SHOWN_ELSEWHERE = new Set(['System.Id', 'System.Title', 'System.AssignedTo', 'System.AreaPath', 'System.ChangedDate', 'System.Reason'])
+/** Fields worth reading that a form may leave out. */
+const ALWAYS = ['Microsoft.VSTS.Common.Priority', 'System.BoardLane', 'System.Tags']
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+const unescapeXml = (value: string) => value.replace(/&(?:#(\d+)|#x([\da-f]+)|(amp|lt|gt|quot|apos));/gi, (_, dec, hex, name) => (name ? ENTITIES[name.toLowerCase()]! : String.fromCodePoint(dec ? Number(dec) : parseInt(hex, 16))))
+
+/**
+ * The short fields of a type's form, those the team added (`Custom.`) first,
+ * each group in the form's order. In a label, `&` marks the shortcut letter
+ * and `&&` stands for the character.
+ */
+export const formOf = (xml: string | undefined): FormField[] => {
+  const found = new Map<string, FormField>()
+  for (const [control] of (xml ?? '').matchAll(/<Control\b[^>]*>/g)) {
+    const read = (name: string) => unescapeXml(new RegExp(`\\s${name}="([^"]*)"`).exec(control)?.[1] ?? '')
+    const name = read('FieldName')
+    const label = read('Label').replace(/&(&?)/g, '$1').trim()
+    if (!name || !label || found.has(name) || !SHORT_CONTROLS.has(read('Type')) || SHOWN_ELSEWHERE.has(name)) continue
+    found.set(name, { name, label, isDate: read('Type') === 'DateTimeControl' })
+  }
+  for (const name of ALWAYS) if (!found.has(name)) found.set(name, { name, label: null, isDate: false })
+  const isCustom = (f: FormField) => f.name.startsWith('Custom.')
+  const all = [...found.values()]
+  return [...all.filter(isCustom), ...all.filter(f => !isCustom(f))]
+}
+
+export const defOf = (project: string, board: Raw['board'], fields: Raw['teamFields'], settings: Raw['teamSettings'], workItemTypes: Raw['type'][]): BoardDef => {
   const columns = board.columns.map(c => ({ name: c.name, stateOf: { ...c.stateMappings } }))
   const types = [...new Set(columns.flatMap(c => Object.keys(c.stateOf)))].sort()
   const isSplit = board.columns.some(c => c.isSplit)
@@ -58,6 +92,7 @@ export const defOf = (project: string, board: Raw['board'], fields: Raw['teamFie
     types,
     area: areaOf(fields),
     iterationPath: iterationPathOf(project, settings.backlogIteration),
+    forms: Object.fromEntries(types.map(name => [name, formOf(workItemTypes.find(t => t.name === name)?.xmlForm)])),
   }
 }
 
@@ -80,10 +115,22 @@ export const columnQuery = (def: BoardDef, column: string) => {
 /** The person's items on the board, whatever the column. */
 export const mineQuery = (def: BoardDef) => `SELECT [System.Id] FROM WorkItems WHERE ${base(def)} AND [${def.columnField}] <> '' AND [System.AssignedTo] = @Me`
 
-/** The fields a row needs. */
-export const fieldsOf = (def: BoardDef) => ['System.Id', 'System.Title', 'System.WorkItemType', 'System.State', 'System.AreaPath', 'System.AssignedTo', 'System.ChangedDate', def.columnField]
+/** The fields a row and what it unfolds need. */
+export const fieldsOf = (def: BoardDef) => [
+  ...new Set([
+    ...['System.Id', 'System.Title', 'System.WorkItemType', 'System.State', 'System.AreaPath', 'System.AssignedTo', 'System.ChangedDate', 'System.CommentCount', def.columnField],
+    ...Object.values(def.forms).flatMap(form => form.map(f => f.name)),
+  ]),
+]
 
 const text = (v: unknown) => (typeof v === 'string' ? v : '')
+
+/** What a field holds, as the panel shows it; null when it holds nothing. */
+const valueOf = (name: string, raw: unknown): Field['value'] | null => {
+  if (typeof raw === 'number' || typeof raw === 'boolean') return raw
+  const value = text(typeof raw === 'object' && raw ? (raw as { displayName?: unknown }).displayName : raw).trim()
+  return (name === 'System.IterationPath' ? value.split('\\').at(-1) : value) || null
+}
 
 export const itemOf = (raw: Raw['item'], def: BoardDef, place: Place, mine: ReadonlySet<number>): Item => {
   const f = raw.fields
@@ -100,6 +147,11 @@ export const itemOf = (raw: Raw['item'], def: BoardDef, place: Place, mine: Read
     isMine: mine.has(raw.id),
     changedAt: Date.parse(text(f['System.ChangedDate'])) || 0,
     url: itemUrl(place.organization, place.project, raw.id),
+    comments: Number(f['System.CommentCount']) || 0,
+    fields: (def.forms[text(f['System.WorkItemType'])] ?? []).flatMap(field => {
+      const value = valueOf(field.name, f[field.name])
+      return value === null ? [] : [{ ...field, value }]
+    }),
   }
 }
 

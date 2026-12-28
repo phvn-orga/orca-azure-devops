@@ -5,13 +5,17 @@
 // the theme as --orca-* variables.
 
 import './protocol'
+import { clean } from './clean'
 import { $, morph, toggleFold } from './dom'
 import { sayProblem } from './format'
 import { wordsFor } from './i18n'
 import { icon } from './icons'
+import { answers, typedName } from './mention'
 import type { Board, Connection, Item, Page, Place, Problem, Result, Scope, SendTo, SentItem } from './model'
-import { PAGE, SCOPES } from './model'
+import { COMMENTS_PAGE, PAGE, SCOPES } from './model'
 import type { Sending } from './send-view'
+import { sheetView } from './sheet-view'
+import type { Draft, Sheet } from './sheet-view'
 import { STYLE } from './styles'
 import { boardView, problemView, setupView, waiting } from './view'
 import type { Form } from './view'
@@ -21,6 +25,8 @@ export const REFRESH_MS = 3 * 60_000
 /** Ages and "updated … ago" move with the clock. */
 const TICK_MS = 30_000
 const UI_KEY = 'ui'
+/** How long typing pauses before a name is searched. */
+const SEARCH_MS = 200
 
 const words = wordsFor(orca.locale)
 const asset = (path: string) => new URL(path, import.meta.url).href
@@ -42,6 +48,12 @@ const moving = new Set<number>()
 let sent: SentItem[] = []
 /** The menu that hands an item to an agent. */
 let sending: Sending | null = null
+/** The item whose page is shown over the board. */
+let sheet: Sheet | null = null
+/** Comments not published yet, by item: leaving a page keeps what was typed. */
+const drafts = new Map<number, Draft>()
+/** Where the board was scrolled to when a page covered it. */
+let boardTop = 0
 let isMenuOpen = false
 let isReading = false
 let problem = ''
@@ -85,29 +97,22 @@ let isFolding = false
 
 function drawNow() {
   if (isFolding) return
+  const view = board && { words, now: Date.now(), board, scope, pageOf: (column: string) => pages.get(pageKey(column)), isOpen, openItems, moving, sent, sending, isMenuOpen, isReading }
+  if (sheet) sheet.item = itemById(sheet.item.id) ?? sheet.item
   const html =
-    mode === 'board' && board
-      ? boardView({
-          words,
-          now: Date.now(),
-          board,
-          scope,
-          pageOf: column => pages.get(pageKey(column)),
-          isOpen,
-          openItems,
-          moving,
-          sent,
-          sending,
-          isMenuOpen,
-          isReading,
-          canOpenLinks: !!orca.shell,
-        })
+    mode === 'board' && view
+      ? sheet
+        ? sheetView(view, sheet)
+        : boardView(view)
       : mode === 'setup' && form
         ? setupView(words, form)
         : mode === 'problem'
           ? problemView(words, problem)
           : waiting(words)
+  const note = $('.toast')
   morph(document.body, html)
+  // A message outlives the drawing that follows it.
+  if (note && !note.isConnected) $('#panel')?.append(note)
   placeSending()
   // A select shows what the state says, not what the person last picked in it.
   for (const select of document.querySelectorAll<HTMLSelectElement>('select[data-sel]')) if (select.value !== select.dataset.sel) select.value = select.dataset.sel ?? ''
@@ -192,6 +197,8 @@ async function loadBoard(fresh: boolean) {
   if (isOther) {
     pages.clear()
     openItems.clear()
+    drafts.clear()
+    sheet = null
   }
   board = got.value
   mode = 'board'
@@ -226,7 +233,7 @@ const itemById = (id: number): Item | undefined => {
 }
 
 async function move(id: number, column: string) {
-  const item = itemById(id)
+  const item = itemById(id) ?? (sheet?.item.id === id ? sheet.item : undefined)
   if (!item || item.column === column || moving.has(id)) return draw()
   moving.add(id)
   draw()
@@ -236,6 +243,7 @@ async function move(id: number, column: string) {
     toast(words.moveFailed(id, sayProblem(got.problem, words)))
     return draw()
   }
+  if (sheet?.item.id === id) sheet.item = got.value
   // The item follows its column, which opens to show it.
   if (board) folds = { ...folds, [board.place.board]: { ...folds[board.place.board], [column]: true } }
   keep()
@@ -278,6 +286,163 @@ async function sendTo(to: SendTo, name: string) {
   const got = await ask(orca.plugin.request('item.send', { id, to }))
   if (got.ok) toast(words.sent(name), true)
   else toast(words.notSent(id, sayProblem(got.problem, words)))
+}
+
+async function openItem(id: number) {
+  const got = await ask(orca.plugin.request('item.open', { id }))
+  if (!got.ok) toast(sayProblem(got.problem, words))
+}
+
+async function openUrl(url: string) {
+  const got = await ask(orca.plugin.request('link.open', { url }))
+  if (!got.ok) toast(sayProblem(got.problem, words))
+}
+
+// ---- An item's page ----
+
+const box = () => $<HTMLTextAreaElement>('#comment')
+
+function openSheet(id: number) {
+  const item = itemById(id)
+  if (!item) return
+  const draft = drafts.get(id) ?? { text: '', picked: [] }
+  drafts.set(id, draft)
+  boardTop = $('#scroll')?.scrollTop ?? 0
+  sending = null
+  isMenuOpen = false
+  sheet = { item, comments: null, problem: null, draft, isPublishing: false, people: [], at: 0 }
+  drawNow()
+  $('[data-f="back"]')?.focus({ preventScroll: true })
+  void loadComments(COMMENTS_PAGE)
+}
+
+function closeSheet() {
+  if (!sheet) return
+  const { id } = sheet.item
+  sheet = null
+  drawNow()
+  const scroll = $('#scroll')
+  if (scroll) scroll.scrollTop = boardTop
+  $(`[data-f="go-${id}"]`)?.focus({ preventScroll: true })
+}
+
+async function loadComments(count: number) {
+  const mine = sheet
+  if (!mine) return
+  const { id } = mine.item
+  const got = await ask(orca.plugin.request('item.comments', { id, count }))
+  if (sheet !== mine) return
+  if (got.ok) {
+    mine.problem = null
+    mine.comments = { total: got.value.total, comments: got.value.comments.map(c => ({ ...c, html: clean(c.html, words.image) })) }
+    // The row's count follows.
+    for (const page of pages.values()) for (const item of page.items) if (item.id === id) item.comments = got.value.total
+  } else if (mine.comments) toast(sayProblem(got.problem, words))
+  else mine.problem = sayProblem(got.problem, words)
+  draw()
+}
+
+function refresh() {
+  void loadBoard(true)
+  if (sheet) void loadComments(Math.max(COMMENTS_PAGE, sheet.comments?.comments.length ?? 0))
+}
+
+async function publish() {
+  const mine = sheet
+  if (!mine || mine.isPublishing || !mine.draft.text.trim()) return
+  mine.isPublishing = true
+  mine.people = []
+  draw()
+  const { text, picked } = mine.draft
+  const got = await ask(orca.plugin.request('item.comment', { id: mine.item.id, text, mentions: picked }))
+  mine.isPublishing = false
+  if (got.ok) Object.assign(mine.draft, { text: '', picked: [] })
+  else toast(got.problem.kind === 'network' ? words.maybePublished : words.notPublished(sayProblem(got.problem, words)))
+  draw()
+  // Without an answer the comment may be there all the same: what is shown says.
+  if (sheet !== mine || !(got.ok || got.problem.kind === 'network')) return
+  await loadComments(Math.max(COMMENTS_PAGE, mine.comments?.comments.length ?? 0))
+  if (got.ok && sheet === mine) {
+    drawNow()
+    $('.sec')?.scrollIntoView({ block: 'start' })
+  }
+}
+
+function reply(id: number) {
+  const field = box()
+  const to = sheet?.comments?.comments.find(c => c.id === id)
+  if (!sheet || !field || !to || sheet.isPublishing) return
+  const { draft } = sheet
+  if (to.authorId && !draft.picked.some(p => p.id === to.authorId)) draft.picked = [...draft.picked, { id: to.authorId, name: to.author }]
+  if (!draft.text.startsWith(`@${to.author}`)) draft.text = `@${to.author} ${draft.text}`
+  sheet.people = []
+  drawNow()
+  field.focus()
+  field.setSelectionRange(field.value.length, field.value.length)
+}
+
+let searching = 0
+/** The last name nobody answered: what goes on from it is not searched. */
+let nobody = ''
+
+/** Offers the people who answer the name being typed. */
+function suggest() {
+  const mine = sheet
+  const field = box()
+  clearTimeout(searching)
+  if (!mine || !field) return
+  const query = typedName(field.value, field.selectionStart, mine.draft.picked)?.query
+  // Those found already stay while they answer, until the search does.
+  mine.people = query ? mine.people.filter(p => answers(p, query)) : []
+  mine.at = 0
+  draw()
+  if (!query || (nobody && query.startsWith(nobody))) return
+  searching = setTimeout(async () => {
+    const got = await ask(orca.plugin.request('people', { query }))
+    if (sheet !== mine || typedName(field.value, field.selectionStart, mine.draft.picked)?.query !== query) return
+    if (got.ok && !got.value.length) nobody = query
+    mine.people = got.ok ? got.value : []
+    mine.at = 0
+    draw()
+  }, SEARCH_MS) as unknown as number
+}
+
+function mention(index: number) {
+  const field = box()
+  const person = sheet?.people[index]
+  if (!sheet || !field || !person) return
+  const typed = typedName(field.value, field.selectionStart, sheet.draft.picked)
+  if (!typed) return
+  clearTimeout(searching)
+  field.setRangeText(`@${person.name} `, typed.from, field.selectionStart, 'end')
+  sheet.draft.text = field.value
+  // Two people of one name: the text can only name the last one picked.
+  sheet.draft.picked = [...sheet.draft.picked.filter(p => p.name !== person.name), { id: person.id, name: person.name }]
+  sheet.people = []
+  drawNow()
+  field.focus()
+}
+
+/** The keys of the comment box; true when it took one. */
+function onCommentKey(e: KeyboardEvent): boolean {
+  if (!sheet || e.isComposing) return false
+  const { people } = sheet
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    void publish()
+    return true
+  }
+  if (!people.length) return false
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    sheet.at = (sheet.at + (e.key === 'ArrowDown' ? 1 : -1) + people.length) % people.length
+    drawNow()
+    $(`#who-${sheet.at}`)?.scrollIntoView({ block: 'nearest' })
+  } else if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) mention(sheet.at)
+  else if (e.key === 'Escape') {
+    clearTimeout(searching)
+    sheet.people = []
+    draw()
+  } else return false
+  return true
 }
 
 async function showSent(id: number) {
@@ -406,6 +571,13 @@ async function pickBoard(id: string) {
 
 function onClick(e: MouseEvent) {
   const target = e.target as Element
+  const link = target.closest<HTMLAnchorElement>('.md a[href]')
+  if (link) {
+    e.preventDefault()
+    if (e.type === 'click') void openUrl(link.href)
+    return
+  }
+  if (e.type !== 'click') return
   const button = target.closest<HTMLElement>('button[data-a]')
   if (isMenuOpen && !target.closest('.pop') && button?.dataset.a !== 'menu') {
     isMenuOpen = false
@@ -458,13 +630,22 @@ function onClick(e: MouseEvent) {
       if (column === undefined) return
       return void loadPage(column, (pages.get(pageKey(column))?.items.length ?? 0) + PAGE)
     }
-    case 'link': {
-      const item = itemById(Number(id))
-      if (item) void orca.shell?.openExternal(item.url).catch(() => {})
-      return
-    }
+    case 'link':
+      return void openItem(Number(id))
+    case 'sheet':
+      return openSheet(Number(id))
+    case 'back':
+      return closeSheet()
+    case 'more-comments':
+      return void loadComments((sheet?.comments?.comments.length ?? 0) + COMMENTS_PAGE)
+    case 'reply':
+      return reply(Number(id))
+    case 'mention':
+      return mention(Number(v))
+    case 'publish':
+      return void publish()
     case 'refresh':
-      return void loadBoard(true)
+      return refresh()
     case 'menu':
       isMenuOpen = !isMenuOpen
       return draw()
@@ -503,7 +684,17 @@ function onChange(e: Event) {
   if (field.dataset.a === 'field') return void setField(field.dataset.v ?? '', field.value.trim())
 }
 
+function onInput(e: Event) {
+  const field = e.target as HTMLElement
+  if (!sheet || !(field instanceof HTMLTextAreaElement)) return
+  sheet.draft.text = field.value
+  suggest()
+}
+
 function onKey(e: KeyboardEvent) {
+  const isWriting = (e.target as HTMLElement).id === 'comment'
+  if (isWriting) return onCommentKey(e) ? e.preventDefault() : undefined
+  if (e.key === 'Escape' && sheet && mode === 'board') return closeSheet()
   if (e.key === 'Escape' && isMenuOpen) {
     isMenuOpen = false
     draw()
@@ -544,6 +735,11 @@ function setAccent() {
 
 async function start() {
   document.addEventListener('click', onClick)
+  // A link of a comment never leads the frame away, whatever button presses it.
+  document.addEventListener('auxclick', onClick)
+  // Picking someone leaves the caret in the comment.
+  document.addEventListener('mousedown', e => (e.target as Element).closest('.who') && e.preventDefault())
+  document.addEventListener('input', onInput)
   document.addEventListener('change', onChange)
   document.addEventListener('keydown', onKey)
   // The rows moved under the send menu.
@@ -565,7 +761,7 @@ async function start() {
   const connection = await orca.plugin.request('connection').catch(() => null)
   if (!connection || connection.auth === 'none' || !connection.place) await openSetup()
   else await loadBoard(false)
-  setInterval(() => mode === 'board' && void loadBoard(true), REFRESH_MS)
+  setInterval(() => mode === 'board' && refresh(), REFRESH_MS)
   setInterval(() => mode === 'board' && draw(), TICK_MS)
 }
 

@@ -2,23 +2,24 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { MockHostOptions } from 'orca/testing'
 
 import { DEVOPS_RESOURCE, TOKEN_KEY } from '../src/auth'
-import type { Board, Page, Place } from '../src/model'
+import type { Board, Comments, Page, Person, Place } from '../src/model'
+import { urlArgument } from '../src/run'
 import type { Ran } from '../src/run'
 import activate, { KEEP_MS, PLACE_KEY, colourOf, isPlace, sprintOf } from '../src/worker'
-import { COLUMN_FIELD, COLUMNS, DAY, NOW, fakeDevOps } from './fake-devops'
+import { ADA, COLUMN_FIELD, COLUMNS, DAY, GRACE, NOW, fakeDevOps, sampleItems } from './fake-devops'
 
 const PLACE: Place = { organization: 'acme', project: 'Shop', team: 'Shop Team', board: null }
 const signedIn: Ran = { code: 0, stdout: JSON.stringify({ accessToken: 'cli-token', expires_on: (NOW + 3600_000) / 1000 }), stderr: '', isMissing: false }
 const noCli: Ran = { code: null, stdout: '', stderr: 'az: not found', isMissing: true }
 
 /** The worker in a stand-in Orca, over a stand-in Azure DevOps. */
-const start = async (options: { cli?: Ran; storage?: MockHostOptions['storage']; secrets?: Record<string, string>; devops?: ReturnType<typeof fakeDevOps>; clock?: { now: number } } = {}) => {
+const start = async (options: { cli?: Ran; storage?: MockHostOptions['storage']; secrets?: Record<string, string>; devops?: ReturnType<typeof fakeDevOps>; clock?: { now: number }; workspaceId?: string; browser?: Ran } = {}) => {
   const devops = options.devops ?? fakeDevOps()
   const clock = options.clock ?? { now: NOW }
   const ran: string[][] = []
-  const host = mockHost({ storage: options.storage ?? { [PLACE_KEY]: PLACE }, secrets: options.secrets, results: { 'secrets.protection': { status: 'os-keyring' } } })
+  const host = mockHost({ storage: options.storage ?? { [PLACE_KEY]: PLACE }, secrets: options.secrets, results: { 'secrets.protection': { status: 'os-keyring' }, 'workspace.readContext': options.workspaceId ? { workspaceId: options.workspaceId, branch: 'main', displayName: 'shop', terminals: [] } : null } })
   const worker = await mountWorker(
-    { default: orca => activate(orca, { fetch: devops.fetch, run: async (command, args) => (ran.push([command, ...args]), options.cli ?? signedIn), now: () => clock.now }) },
+    { default: orca => activate(orca, { fetch: devops.fetch, run: async (command, args) => (ran.push([command, ...args]), args[0] === 'browser' ? (options.browser ?? { ...signedIn, stdout: '{}' }) : (options.cli ?? signedIn)), now: () => clock.now }) },
     { host },
   )
   return { worker, devops, ran, host, clock }
@@ -188,6 +189,90 @@ test('shows another board once picked, and refuses a place that names none', asy
 test('without a place, says no board is chosen', async () => {
   const { worker } = await start({ storage: {} })
   assert.deepEqual(await worker.request('board', {}), { ok: false, problem: { kind: 'missing', detail: 'place' } })
+})
+
+test('opens an item in Orca’s browser, in the focused workspace', async () => {
+  const open = async (options: { workspaceId?: string; browser?: Ran }) => {
+    const { worker, ran } = await start(options)
+    const [item] = (unwrap(await worker.request('items', { column: 'Doing', scope: 'all', count: 1 })) as Page).items
+    return { item: item!, got: await worker.request('item.open', { id: item!.id }), args: ran.find(r => r[1] === 'browser')?.slice(1) }
+  }
+  const tree = await open({ workspaceId: 'r1::/shop' })
+  assert.deepEqual(tree.got, { ok: true, value: null })
+  assert.deepEqual(tree.args, ['browser', 'tab', 'create', '--url', tree.item.url, '--worktree', 'id:r1::/shop', '--focus', '--json'])
+  assert.equal((await open({ workspaceId: 'folder:f1' })).args?.[6], 'folder:f1')
+  const none = await open({})
+  assert.deepEqual(none.got, { ok: false, problem: { kind: 'orca', detail: 'noWorkspace' } })
+  assert.equal(none.args, undefined)
+  const refused = await open({ workspaceId: 'r1::/shop', browser: { code: 1, stdout: '', stderr: 'no window', isMissing: false } })
+  assert.deepEqual(refused.got, { ok: false, problem: { kind: 'orca', detail: 'no window' } })
+})
+
+const talk = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, text: `c${i + 1}`, format: 'markdown' as const, by: i % 2 ? ADA : GRACE, at: NOW - (count - i) * DAY }))
+
+test('opens an item and a comment’s link once the rows were forgotten; nothing but a web address', async () => {
+  const { worker, ran } = await start({ workspaceId: 'r1::/shop' })
+  await worker.request('board', { fresh: true })
+  const opened = () => ran.filter(r => r[1] === 'browser').map(r => r[5])
+  assert.deepEqual(await worker.request('item.open', { id: 2 }), { ok: true, value: null })
+  assert.deepEqual(await worker.request('link.open', { url: 'https://example.com/a b' }), { ok: true, value: null })
+  assert.deepEqual(opened(), ['https://dev.azure.com/acme/Shop/_workitems/edit/2', urlArgument('https://example.com/a%20b')])
+  for (const url of ['file:///etc/passwd', 'javascript:alert(1)', '--help', 'https://']) assert.equal((await worker.request('link.open', { url }) as { ok: boolean }).ok, false)
+  assert.equal(opened().length, 2)
+  assert.deepEqual(await worker.request('item.open', { id: 999 }), { ok: false, problem: { kind: 'missing', detail: '999' } })
+})
+
+test('an item carries its comment count and the fields of its form', async () => {
+  const items = sampleItems().map(i => (i.id === 2 ? { ...i, mode: 'Plan' } : i))
+  const { worker } = await start({ devops: fakeDevOps({ items, comments: { 2: talk(3) } }) })
+  const page = unwrap(await worker.request('items', { column: 'Doing', scope: 'all', count: 5 })) as Page
+  const item = page.items.find(i => i.id === 2)!
+  assert.equal(item.comments, 3)
+  assert.deepEqual(item.fields, [{ name: 'Custom.Mode', label: 'Mode', isDate: false, value: 'Plan' }])
+  assert.deepEqual(page.items.find(i => i.id === 3)!.fields, [])
+})
+
+test('reads the newest comments, across the pages Azure DevOps gives', async () => {
+  const { worker, devops } = await start({ devops: fakeDevOps({ comments: { 2: talk(7) }, commentsPage: 2 }) })
+  const got = unwrap(await worker.request('item.comments', { id: 2, count: 5 })) as Comments
+  assert.equal(got.total, 7)
+  assert.deepEqual(got.comments.map(c => c.id), [7, 6, 5, 4, 3])
+  assert.deepEqual(got.comments[1], { id: 6, author: 'Ada Lovelace', authorId: ADA, isMine: true, at: NOW - 2 * DAY, html: '<p>c6</p>' })
+  assert.equal(got.comments[0]!.isMine, false)
+  const all = unwrap(await worker.request('item.comments', { id: 2, count: 50 })) as Comments
+  assert.equal(all.comments.length, 7)
+  // Who is signed in is asked once.
+  assert.equal(devops.calls.filter(c => c.url.includes('connectionData')).length, 1)
+})
+
+test('publishes a comment in Markdown, its mentions as Azure DevOps stores them', async () => {
+  const { worker, devops } = await start()
+  await worker.request('items', { column: 'Doing', scope: 'all', count: 5 })
+  assert.deepEqual(await worker.request('item.comment', { id: 2, text: ' @Grace Hopper **done** ', mentions: [{ id: GRACE, name: 'Grace Hopper' }] }), { ok: true, value: null })
+  const posts = devops.calls.filter(c => c.method === 'POST' && c.url.includes('/comments'))
+  assert.equal(posts.length, 1)
+  assert.deepEqual(posts[0]!.body, { text: `@<${GRACE}> **done**` })
+  assert.equal(new URL(posts[0]!.url).searchParams.get('format'), 'markdown')
+  assert.equal((unwrap(await worker.request('item.comments', { id: 2, count: 5 })) as Comments).total, 1)
+  // The row's count follows.
+  assert.equal((unwrap(await worker.request('items', { column: 'Doing', scope: 'all', count: 5 })) as Page).items.find(i => i.id === 2)!.comments, 1)
+  assert.deepEqual(await worker.request('item.comment', { id: 2, text: '  ', mentions: [] }), { ok: false, problem: { kind: 'refused', detail: 'empty' } })
+  assert.equal(devops.calls.filter(c => c.method === 'POST' && c.url.includes('/comments')).length, 1)
+})
+
+test('finds the people a comment can mention', async () => {
+  const { worker, devops } = await start()
+  assert.deepEqual(unwrap(await worker.request('people', { query: 'ada' })) as Person[], [{ id: ADA, name: 'Ada Lovelace', mail: 'ada@example.com' }])
+  const after = devops.calls.length
+  assert.deepEqual(unwrap(await worker.request('people', { query: ' ' })), [])
+  assert.equal(devops.calls.length, after)
+})
+
+test('an address for a Windows batch file: what may be decoded is', () => {
+  assert.equal(urlArgument('https://dev.azure.com/acme/My%20Shop/%C3%A9', 'win32'), 'https://dev.azure.com/acme/My Shop/é')
+  assert.equal(urlArgument('https://example.com/a%2Fb', 'win32'), 'https://example.com/a%2Fb')
+  assert.equal(urlArgument('https://example.com/%E9', 'win32'), 'https://example.com/%E9')
+  assert.equal(urlArgument('https://example.com/a%20b', 'linux'), 'https://example.com/a%20b')
 })
 
 test('small helpers', () => {

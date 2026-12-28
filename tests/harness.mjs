@@ -3,8 +3,8 @@
 //   node tests/harness.mjs [port]     then http://127.0.0.1:4871/
 //
 // The address takes `theme` (dark, light), `lang` (en, fr), `width` in px (the
-// whole window without it), `scene` (board, setup, signin, problem) and `slow`
-// (how long each answer takes, in ms). It serves the plugin folder, turning
+// whole window without it), `scene` (board, setup, signin, problem, nocomments) and
+// `slow` (how long each answer takes, in ms). It serves the plugin folder, turning
 // TypeScript into JavaScript as Orca does, and stands for Orca's frame API
 // with tests/sample.ts. `asked` keeps the requests of the panel.
 
@@ -40,7 +40,6 @@ window.orca = {
   on: (event, handler) => ((heard[event] = handler), { dispose() {} }),
   plugin: { request: (name, input) => worker.request(name, input), on: worker.on },
   storage: { get: async key => kept[key] ?? null, set: async (key, value) => void (kept[key] = value) },
-  shell: { openExternal: async url => (console.log('open', url), { opened: true }) },
 }
 await import('/src/panel.ts')
 </script></body></html>`

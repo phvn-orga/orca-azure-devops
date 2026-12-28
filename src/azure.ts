@@ -5,11 +5,16 @@ import type { Auth } from './auth'
 import type { Problem } from './model'
 
 const VERSION = '7.1'
+/** The parts of the API still in preview ask for their own version. */
+const COMMENTS_VERSION = '7.1-preview.4'
+const PREVIEW_VERSION = '7.1-preview.1'
 const TIMEOUT_MS = 30_000
 /** The most work item ids one WIQL query returns. */
 export const WIQL_MAX = 20_000
 /** The most work items one batch read takes. */
 export const BATCH_MAX = 200
+/** The comments read at a time. */
+export const COMMENTS_MAX = 100
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>
 
@@ -33,7 +38,7 @@ export const orgUrl = (organization: string) => `https://dev.azure.com/${part(or
 /** The address of a work item in the web portal. */
 export const itemUrl = (organization: string, project: string, id: number) => `${orgUrl(organization)}/${part(project)}/_workitems/edit/${id}`
 
-const withVersion = (url: string) => `${url}${url.includes('?') ? '&' : '?'}api-version=${VERSION}`
+const withVersion = (url: string, version = VERSION) => `${url}${url.includes('?') ? '&' : '?'}api-version=${version}`
 
 /** Azure DevOps answers a refused sign-in with 401, or with its sign-in page: a 203, a redirect, or a page that is not JSON. */
 const isSignInRefused = (response: Response) =>
@@ -52,20 +57,23 @@ export type Raw = {
   teamFields: { field: { referenceName: string }; values: { value: string; includeChildren: boolean }[] }
   teamSettings: { backlogIteration: { name: string; path: string } | null }
   iteration: { name: string; attributes?: { startDate?: string | null; finishDate?: string | null } }
-  type: { name: string; color?: string }
+  type: { name: string; color?: string; xmlForm?: string }
   item: { id: number; rev: number; fields: Record<string, unknown> }
+  comment: { id: number; text?: string; renderedText?: string; format?: string; createdBy?: { id?: string; displayName?: string }; createdDate?: string }
+  /** `localId` is missing for someone of the directory the organization does not know yet. */
+  identity: { localId?: string | null; displayName?: string | null; mail?: string | null; signInAddress?: string | null }
 }
 
 export function createAzure(options: { fetch: Fetch; auth: Auth }) {
   const { fetch, auth } = options
 
-  async function call<T>(url: string, init: { method?: string; body?: unknown; contentType?: string } = {}): Promise<T> {
+  async function call<T>(url: string, init: { method?: string; body?: unknown; contentType?: string; version?: string } = {}): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       const credential = await auth.credential()
       if (!credential) throw new AzureError({ kind: 'auth', detail: 'none' })
       let response: Response
       try {
-        response = await fetch(withVersion(url), {
+        response = await fetch(withVersion(url, init.version), {
           method: init.method ?? 'GET',
           headers: {
             Authorization: credential.header,
@@ -147,6 +155,33 @@ export function createAzure(options: { fetch: Fetch; auth: Auth }) {
     },
     update: (o: string, p: string, id: number, patch: unknown[]) =>
       call<Raw['item']>(`${orgUrl(o)}/${part(p)}/_apis/wit/workitems/${id}`, { method: 'PATCH', body: patch, contentType: 'application/json-patch+json' }),
+    /** The newest `count` comments of an item, newest first, and how many it has. */
+    async comments(o: string, p: string, id: number, count: number): Promise<{ comments: Raw['comment'][]; total: number }> {
+      const comments: Raw['comment'][] = []
+      for (let token = ''; ; ) {
+        const top = Math.min(COMMENTS_MAX, count - comments.length)
+        const page = await call<{ comments: Raw['comment'][]; totalCount: number; continuationToken?: string | null }>(
+          `${orgUrl(o)}/${part(p)}/_apis/wit/workItems/${id}/comments?$top=${top}&$expand=renderedText&order=desc${token ? `&continuationToken=${part(token)}` : ''}`,
+          { version: COMMENTS_VERSION },
+        )
+        comments.push(...page.comments)
+        token = page.continuationToken ?? ''
+        if (!token || !page.comments.length || comments.length >= count) return { comments, total: page.totalCount }
+      }
+    },
+    addComment: (o: string, p: string, id: number, text: string) =>
+      call<Raw['comment']>(`${orgUrl(o)}/${part(p)}/_apis/wit/workItems/${id}/comments?format=markdown`, { method: 'POST', body: { text }, version: COMMENTS_VERSION }),
+    /** The id the organization knows the signed-in person by. */
+    me: async (o: string) => (await call<{ authenticatedUser: { id: string } }>(`${orgUrl(o)}/_apis/connectionData`, { version: PREVIEW_VERSION })).authenticatedUser.id,
+    /** Searches people as the web portal's own picker does; Azure DevOps does not document this call. */
+    people: async (o: string, query: string) =>
+      (
+        await call<{ results: { identities: Raw['identity'][] }[] }>(`${orgUrl(o)}/_apis/IdentityPicker/Identities`, {
+          method: 'POST',
+          body: { query, identityTypes: ['user'], operationScopes: ['ims', 'source'], options: { MinResults: 5, MaxResults: 40 }, properties: ['DisplayName', 'Mail', 'SignInAddress'] },
+          version: PREVIEW_VERSION,
+        })
+      ).results.flatMap(r => r.identities),
   }
 }
 

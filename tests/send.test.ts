@@ -12,7 +12,7 @@ const PROJECTS = [
   { id: 'p2', name: 'notes', kind: 'folder', hostId: 'local', path: '/w/notes' },
   { id: 'p3', name: 'old', kind: 'git', hostId: 'local', path: '/w/old', hidden: true },
 ]
-const ITEM: Item = { id: 42, rev: 1, title: 'Export the report', type: 'Bug', state: 'New', column: 'Ready', area: 'Shop', assignee: null, isMine: false, changedAt: 0, url: 'https://dev.azure.com/acme/Shop/_workitems/edit/42' }
+const ITEM: Item = { id: 42, rev: 1, title: 'Export the report', type: 'Bug', state: 'New', column: 'Ready', area: 'Shop', assignee: null, isMine: false, changedAt: 0, url: 'https://dev.azure.com/acme/Shop/_workitems/edit/42', comments: 0, fields: [] }
 const PROMPT = promptFor(ITEM)
 
 const wait = (ms = 0) => new Promise(r => setTimeout(r, ms))

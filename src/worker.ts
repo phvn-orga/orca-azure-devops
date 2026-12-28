@@ -15,8 +15,9 @@ import { AzureError, createAzure, organizationName } from './azure'
 import type { Fetch, Raw } from './azure'
 import { columnQuery, defOf, fieldsOf, itemOf, mineQuery, movePatch } from './board'
 import type { BoardDef } from './board'
+import { commentOf, peopleOf, withMentions } from './comments'
 import type { Board, Item, Place, Problem, Protection, Result, Scope } from './model'
-import { runCli } from './run'
+import { orcaCli, runCli, urlArgument } from './run'
 import { createSend } from './send'
 
 /** What the worker reaches the world through; the tests give their own. */
@@ -76,6 +77,8 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
   })
   let snapshot: Snapshot | null = null
   let reading: { key: string; done: Promise<Snapshot> } | null = null
+  /** Who is signed in, by organization. */
+  const me = new Map<string, string>()
   let isStopped = false
   stop = () => void (isStopped = true)
 
@@ -109,7 +112,7 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
       azure.currentIteration(o, p, t).catch(() => null),
       azure.types(o, p),
     ])
-    const def = defOf(p, raw, fields, settings)
+    const def = defOf(p, raw, fields, settings, types)
     const [mine = [], ...lists] = await Promise.all([azure.wiql(o, p, t, mineQuery(def)), ...def.columns.map(c => azure.wiql(o, p, t, columnQuery(def, c.name)))])
     const mineSet = new Set(mine)
     const ids = new Map(def.columns.map((c, i) => [c.name, lists[i] ?? []]))
@@ -157,6 +160,17 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
 
   const inScope = (snap: Snapshot, scope: Scope) => (id: number) => scope === 'all' || snap.mine.has(id) === (scope === 'mine')
 
+  /** An item the panel shows. A fresh read of the board forgets the rows, and an item's page may outlive its row: it is read again then. */
+  async function itemById(id: number): Promise<Item> {
+    const kept = details.get(id)
+    if (kept) return kept
+    const { def, mine, board } = await current(Infinity)
+    const [raw] = await azure.items(board.place.organization, board.place.project, [id], fieldsOf(def))
+    const item = itemOf(raw ?? fail({ kind: 'missing', detail: String(id) }), def, board.place, mine)
+    details.set(id, item)
+    return item
+  }
+
   const { panels } = orca
 
   panels.handle('connection', async () => {
@@ -171,6 +185,7 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
       if (!(await azure.check(name, basicHeader(token.trim())))) fail({ kind: 'auth', detail: 'pat' })
       await auth.saveToken(token.trim()).catch(() => fail({ kind: 'refused', detail: 'keyring' }))
       snapshot = null
+      me.clear()
       return null
     }),
   )
@@ -179,6 +194,7 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
     attempt(async () => {
       await auth.forgetToken()
       snapshot = null
+      me.clear()
       return null
     }),
   )
@@ -217,7 +233,7 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
     attempt(async () => {
       const snap = await current(Infinity)
       const { organization: o, project: p } = snap.board.place
-      const item = details.get(id) ?? fail({ kind: 'missing', detail: String(id) })
+      const item = await itemById(id)
       const patch = movePatch(snap.def, item, column) ?? fail({ kind: 'refused', detail: 'type' })
       const moved = itemOf(await azure.update(o, p, id, patch), snap.def, snap.board.place, snap.mine)
       details.set(id, moved)
@@ -233,6 +249,46 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
       }
       keepSent(snap)
       return moved
+    }),
+  )
+
+  /** Opens an address in a tab of Orca's browser, in the focused workspace. */
+  async function openTab(url: string): Promise<null> {
+    const workspaceId = (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId ?? fail({ kind: 'orca', detail: 'noWorkspace' })
+    // No host method opens a tab of Orca's browser: its CLI does.
+    const selector = workspaceId.startsWith('folder:') ? workspaceId : `id:${workspaceId}`
+    const ran = await sources.run(orcaCli(), ['browser', 'tab', 'create', '--url', urlArgument(url), '--worktree', selector, '--focus', '--json'])
+    return ran.code === 0 ? null : fail({ kind: 'orca', detail: ran.stderr.trim() || ran.stdout.trim() || 'browser' })
+  }
+
+  panels.handle('item.open', ({ id }) => attempt(async () => openTab((await itemById(id)).url)))
+  panels.handle('link.open', ({ url }) => attempt(async () => (/^https?:\/\//i.test(url) && URL.canParse(url) ? openTab(new URL(url).href) : fail({ kind: 'refused', detail: url }))))
+
+  panels.handle('item.comments', ({ id, count }) =>
+    attempt(async () => {
+      const { organization: o, project: p } = (await current(Infinity)).board.place
+      const [read, mine] = await Promise.all([azure.comments(o, p, id, Math.max(1, count)), me.get(o) ?? azure.me(o).catch(() => null)])
+      if (mine) me.set(o, mine)
+      const item = details.get(id)
+      if (item) details.set(id, { ...item, comments: read.total })
+      return { comments: read.comments.map(c => commentOf(c, mine)), total: read.total }
+    }),
+  )
+
+  // Answers nothing of the new comment: a failure past the publication would pass for a refusal, and invite to publish twice.
+  panels.handle('item.comment', ({ id, text, mentions }) =>
+    attempt(async () => {
+      if (!isText(text)) fail({ kind: 'refused', detail: 'empty' })
+      const { organization: o, project: p } = (await current(Infinity)).board.place
+      await azure.addComment(o, p, id, withMentions(text.trim(), mentions))
+      return null
+    }),
+  )
+
+  panels.handle('people', ({ query }) =>
+    attempt(async () => {
+      if (!isText(query)) return []
+      return peopleOf(await azure.people((await current(Infinity)).board.place.organization, query.trim()))
     }),
   )
 

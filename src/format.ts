@@ -1,7 +1,7 @@
 // Small text helpers the panel draws with.
 
 import type { Words } from './i18n'
-import type { Problem } from './model'
+import type { Field, Problem } from './model'
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 
@@ -31,6 +31,15 @@ export const ago = (at: number, now: number, words: Words) => {
 
 /** When the board was read, as the status bar says it. */
 export const updated = (readAt: number, now: number, words: Words) => (now - readAt < MIN ? words.updatedNow : words.updated(ago(readAt, now, words)))
+
+/** A field's name: its form's label, or the panel's word for a field forms leave out. */
+export const fieldLabel = (field: Field, words: Words) => field.label ?? words.fields[field.name] ?? field.name
+
+export const fieldText = ({ name, value, isDate }: Field, words: Words) => {
+  if (typeof value === 'boolean') return value ? words.yes : words.no
+  if (isDate && !Number.isNaN(Date.parse(String(value)))) return new Intl.DateTimeFormat(words.locale, { dateStyle: 'medium' }).format(new Date(value))
+  return name === 'System.Tags' ? String(value).split(/\s*;\s*/).join(', ') : String(value)
+}
 
 /** A problem in the person's words. */
 export const sayProblem = (problem: Problem, words: Words) => {

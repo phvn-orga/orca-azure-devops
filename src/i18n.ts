@@ -2,6 +2,7 @@
 // language when it is French, English otherwise.
 
 const EN = {
+  locale: 'en',
   me: 'Me',
   team: 'Team',
   all: 'All',
@@ -24,6 +25,24 @@ const EN = {
   sprint: 'Current sprint',
   moveFailed: (id: number, why: string) => `#${id} was not moved: ${why}`,
   noType: 'this column takes no work item of its type',
+  // An item's page
+  openSheet: 'Open the details',
+  commentCount: (n: number) => (n === 1 ? '1 comment' : `${n} comments`),
+  comments: 'Comments',
+  noComment: 'No comment yet.',
+  reply: 'Reply',
+  replyTo: (name: string) => `Reply to ${name}`,
+  write: 'Write a comment…',
+  publish: 'Publish',
+  publishKeys: 'Ctrl + Enter',
+  people: 'People to mention',
+  image: 'Image',
+  notPublished: (why: string) => `The comment was not published: ${why}`,
+  maybePublished: 'Azure DevOps did not answer. Check whether the comment appears before you publish it again.',
+  yes: 'Yes',
+  no: 'No',
+  /** Fields a form may leave out, by reference name. */
+  fields: { 'Microsoft.VSTS.Common.Priority': 'Priority', 'System.BoardLane': 'Lane', 'System.Tags': 'Tags' } as Record<string, string>,
   // Handing an item to an agent
   hand: 'Hand to an agent',
   readingAgents: 'Reading the open agents…',
@@ -85,6 +104,7 @@ const EN = {
 type Words = typeof EN
 
 const FR: Words = {
+  locale: 'fr',
   me: 'Moi',
   team: 'Équipe',
   all: 'Tout',
@@ -107,6 +127,22 @@ const FR: Words = {
   sprint: 'Sprint en cours',
   moveFailed: (id, why) => `#${id} n’a pas été déplacé : ${why}`,
   noType: 'cette colonne ne prend aucun work item de ce type',
+  openSheet: 'Ouvrir la fiche',
+  commentCount: n => (n === 1 ? '1 commentaire' : `${n} commentaires`),
+  comments: 'Commentaires',
+  noComment: 'Aucun commentaire pour l’instant.',
+  reply: 'Répondre',
+  replyTo: name => `Répondre à ${name}`,
+  write: 'Écrire un commentaire…',
+  publish: 'Publier',
+  publishKeys: 'Ctrl + Entrée',
+  people: 'Personnes à mentionner',
+  image: 'Image',
+  notPublished: why => `Le commentaire n’a pas été publié : ${why}`,
+  maybePublished: 'Azure DevOps n’a pas répondu. Vérifiez si le commentaire apparaît avant de le publier à nouveau.',
+  yes: 'Oui',
+  no: 'Non',
+  fields: { 'Microsoft.VSTS.Common.Priority': 'Priorité', 'System.BoardLane': 'Couloir', 'System.Tags': 'Tags' },
   hand: 'Confier à un agent',
   readingAgents: 'Lecture des agents ouverts…',
   sendTo: 'Envoyer à',

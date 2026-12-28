@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 
-import { areaOf, columnQuery, defOf, fieldsOf, itemOf, iterationPathOf, mineQuery, movePatch, quote } from '../src/board'
+import { areaOf, columnQuery, defOf, fieldsOf, formOf, itemOf, iterationPathOf, mineQuery, movePatch, quote } from '../src/board'
 import type { Raw } from '../src/azure'
 
 const RAW: Raw['board'] = {
@@ -14,7 +14,19 @@ const RAW: Raw['board'] = {
   fields: { columnField: { referenceName: 'WEF_1_Kanban.Column' }, doneField: { referenceName: 'WEF_1_Kanban.Column.Done' } },
 }
 const FIELDS: Raw['teamFields'] = { field: { referenceName: 'System.AreaPath' }, values: [{ value: 'Shop', includeChildren: false }, { value: "Shop\\Bob's", includeChildren: true }] }
-const def = defOf('Shop', RAW, FIELDS, { backlogIteration: { name: 'Shop', path: '' } })
+const FORM = `<FORM><Layout>
+<Control Label="" FieldName="System.Title" Type="FieldControl" />
+<Control Label="Stat&amp;e" LabelPosition="Left" FieldName="System.State" Type="FieldControl" />
+<Control Label="Reason" FieldName="System.Reason" Type="FieldControl" />
+<Control Label="Ite&amp;ration" FieldName="System.IterationPath" Type="WorkItemClassificationControl" />
+<Control Label="Notes" FieldName="Custom.Notes" Type="HtmlFieldControl" />
+<Control Label="Due Date" FieldName="Microsoft.VSTS.Scheduling.DueDate" Type="DateTimeControl" />
+<Control Label="R&amp;&amp;D &lt;mode&gt;" FieldName="Custom.Mode" Type="FieldControl" Margin="(0,0,0,10)" />
+<Control Label="Urgent" FieldName="Custom.Urgent" Type="FieldControl" />
+<Control Label="Development" FieldName="Development" Type="LinksControl"></Control>
+<Control Label="Mode again" FieldName="Custom.Mode" Type="FieldControl" />
+</Layout></FORM>`
+const def = defOf('Shop', RAW, FIELDS, { backlogIteration: { name: 'Shop', path: '' } }, [{ name: 'Bug', xmlForm: FORM }])
 
 test('quotes WIQL strings', () => {
   assert.equal(quote("it's"), "'it''s'")
@@ -39,7 +51,7 @@ test('the definition: columns in order, the types they take, no done field witho
   assert.equal(def.columnField, 'WEF_1_Kanban.Column')
   assert.equal(def.doneField, null)
   assert.equal(def.iterationPath, null)
-  const split = defOf('Shop', { ...RAW, columns: RAW.columns.map((c, i) => ({ ...c, isSplit: i === 1 })) }, FIELDS, { backlogIteration: { name: 'Q1', path: '\\Shop\\Iteration\\Q1' } })
+  const split = defOf('Shop', { ...RAW, columns: RAW.columns.map((c, i) => ({ ...c, isSplit: i === 1 })) }, FIELDS, { backlogIteration: { name: 'Q1', path: '\\Shop\\Iteration\\Q1' } }, [])
   assert.equal(split.doneField, 'WEF_1_Kanban.Column.Done')
   assert.equal(split.iterationPath, 'Shop\\Q1')
 })
@@ -54,6 +66,29 @@ test("a column's query: the board's types, area and column, newest first; the la
   const deep = { ...def, iterationPath: 'Shop\\Q1' }
   assert.match(columnQuery(deep, 'New'), /AND \[System\.IterationPath\] UNDER 'Shop\\Q1' AND/)
   assert.ok(fieldsOf(def).includes('WEF_1_Kanban.Column'))
+  assert.ok(fieldsOf(def).includes('Custom.Mode'))
+  assert.equal(new Set(fieldsOf(def)).size, fieldsOf(def).length)
+})
+
+test('the short fields of a form: the team’s own first, long texts and links left out', () => {
+  assert.deepEqual(formOf(FORM), [
+    { name: 'Custom.Mode', label: 'R&D <mode>', isDate: false },
+    { name: 'Custom.Urgent', label: 'Urgent', isDate: false },
+    { name: 'System.State', label: 'State', isDate: false },
+    { name: 'System.IterationPath', label: 'Iteration', isDate: false },
+    { name: 'Microsoft.VSTS.Scheduling.DueDate', label: 'Due Date', isDate: true },
+    { name: 'Microsoft.VSTS.Common.Priority', label: null, isDate: false },
+    { name: 'System.BoardLane', label: null, isDate: false },
+    { name: 'System.Tags', label: null, isDate: false },
+  ])
+  assert.equal(formOf(undefined).length, 3)
+})
+
+test('an item’s fields: those that hold something, an iteration by its last name', () => {
+  const fields = { 'System.WorkItemType': 'Bug', 'System.State': 'New', 'System.IterationPath': 'Shop\\2030\\March', 'Custom.Mode': 'Plan', 'Custom.Urgent': false, 'Microsoft.VSTS.Common.Priority': 2, 'System.Tags': ' ', 'System.CommentCount': 4 }
+  const item = itemOf({ id: 1, rev: 1, fields }, def, { organization: 'o', project: 'p', team: 't', board: 'b' }, new Set())
+  assert.equal(item.comments, 4)
+  assert.deepEqual(item.fields.map(f => [f.name, f.value]), [['Custom.Mode', 'Plan'], ['Custom.Urgent', false], ['System.State', 'New'], ['System.IterationPath', 'March'], ['Microsoft.VSTS.Common.Priority', 2]])
 })
 
 test('a row from what Azure DevOps reads', () => {
@@ -75,6 +110,8 @@ test('a row from what Azure DevOps reads', () => {
     isMine: true,
     changedAt: Date.parse('2030-01-02T03:04:05Z'),
     url: 'https://dev.azure.com/my%20org/Shop%20%26%20Co/_workitems/edit/7',
+    comments: 0,
+    fields: [{ name: 'System.State', label: 'State', isDate: false, value: 'New' }],
   })
   assert.equal(itemOf({ ...raw, fields: { ...raw.fields, 'System.AssignedTo': undefined } }, def, { organization: 'o', project: 'p', team: 't', board: 'b' }, new Set()).assignee, null)
 })
