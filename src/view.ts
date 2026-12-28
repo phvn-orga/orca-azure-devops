@@ -2,7 +2,7 @@
 // menu of boards, the status bar, and the form that picks a board. Pure: the
 // panel (./panel) keeps the state and puts the text on the page.
 
-import { ago, esc, initials, updated } from './format'
+import { ago, esc, fieldLabel, fieldText, initials, updated } from './format'
 import type { Words } from './i18n'
 import { icon } from './icons'
 import type { Board, Connection, Item, Page, Scope, SentItem } from './model'
@@ -27,7 +27,7 @@ export type BoardView = {
   isReading: boolean
 }
 
-const attr = (name: string, value: string) => ` ${name}="${esc(value)}"`
+export const attr = (name: string, value: string) => ` ${name}="${esc(value)}"`
 
 export const head = (v: BoardView) => {
   const { board, words } = v
@@ -51,7 +51,8 @@ export const row = (v: BoardView, item: Item) => {
   const who = item.assignee ?? words.unassigned
   const face = item.assignee ? initials(item.assignee) : ''
   const av = `<span class="av${item.assignee ? (item.isMine ? ' me' : '') : ' nobody'}"${attr('title', who)}${attr('aria-label', who)}>${esc(face)}</span>`
-  const button = `<button class="tsk" data-a="item" data-id="${item.id}" data-f="tsk-${item.id}" aria-expanded="${isOpen}" style="--c:${esc(colour)}"><span class="ty" aria-hidden="true"></span><span><b>${esc(item.title)}</b><small><span class="k">${esc(item.type)}</span><span>#${item.id} · ${esc(item.area)}</span></small></span><span class="v">${esc(ago(item.changedAt, v.now, words))}${av}<span class="cv">${icon('chevron-right', 14, 2.2)}</span></span></button>`
+  const talk = item.comments ? `<span class="cc"${attr('title', words.commentCount(item.comments))}${attr('aria-label', words.commentCount(item.comments))}>${icon('message-square', 12, 2)}${item.comments}</span>` : ''
+  const button = `<button class="tsk" data-a="item" data-id="${item.id}" data-f="tsk-${item.id}" aria-expanded="${isOpen}" style="--c:${esc(colour)}"><span class="ty" aria-hidden="true"></span><span><b>${esc(item.title)}</b><small><span class="k">${esc(item.type)}</span><span>#${item.id} · ${esc(item.area)}</span>${talk}</small></span><span class="v">${esc(ago(item.changedAt, v.now, words))}${av}<span class="cv">${icon('chevron-right', 14, 2.2)}</span></span></button>`
   const isSending = v.sending?.id === item.id
   const hand = `<button class="hand" data-a="hand" data-id="${item.id}" data-f="hand-${item.id}" aria-haspopup="menu" aria-expanded="${isSending}"${attr('title', words.hand)}${attr('aria-label', `${words.hand}: #${item.id}`)}>${icon('bot', 14)}</button>`
   const sent = v.sent.find(s => s.url === item.url)
@@ -59,7 +60,24 @@ export const row = (v: BoardView, item: Item) => {
   return `<div class="it${isOpen ? ' o' : ''}${isSending ? ' act' : ''}" data-f="it-${item.id}">${button}${hand}${to}${isOpen ? detail(v, item) : ''}</div>`
 }
 
+/** How many fields a row unfolds; the item's page shows them all. */
+const FIRST_FIELDS = 4
+
+export const fieldList = (fields: Item['fields'], words: Words) =>
+  fields.length ? `<dl class="meta">${fields.map(f => `<div><dt>${esc(fieldLabel(f, words))}</dt><dd>${esc(fieldText(f, words))}</dd></div>`).join('')}</dl>` : ''
+
+/** Opens the item in Azure DevOps. */
+export const openLink = (item: Item, words: Words) =>
+  `<button class="ib" data-a="link" data-id="${item.id}" data-f="lk-${item.id}"${attr('title', words.open)}${attr('aria-label', words.open)}>${icon('external-link', 14, 2)}</button>`
+
 export const detail = (v: BoardView, item: Item) => {
+  const { words } = v
+  const count = item.comments ? `<span class="cc"${attr('aria-label', words.commentCount(item.comments))}>${icon('message-square', 13, 2)}${item.comments}</span>` : ''
+  return `<div class="det" data-body="it-${item.id}">${standing(v, item, openLink(item, words))}${fieldList(item.fields.slice(0, FIRST_FIELDS), words)}<button class="b go" data-a="sheet" data-id="${item.id}" data-f="go-${item.id}"><span>${esc(words.openSheet)}</span>${count}<span class="cv">${icon('chevron-right', 14, 2.2)}</span></button></div>`
+}
+
+/** Where an item stands on the board, and the list that moves it; `after` ends the line. */
+export const standing = (v: BoardView, item: Item, after = '') => {
   const { words, board } = v
   const columns = board.columns
   const at = columns.findIndex(c => c.name === item.column)
@@ -68,8 +86,7 @@ export const detail = (v: BoardView, item: Item) => {
     .map(c => `<option${attr('value', c.name)}${c.name === item.column ? ' selected' : ''}${c.stateOf[item.type] ? '' : ' disabled'}>${esc(c.name)}</option>`)
     .join('')
   const isMoving = v.moving.has(item.id)
-  const link = `<button class="lk" data-a="link" data-id="${item.id}" data-f="lk-${item.id}">${esc(words.open)}${icon('external-link', 12, 2)}</button>`
-  return `<div class="det" data-body="it-${item.id}"><div class="seg" role="img"${attr('aria-label', words.position(at + 1, columns.length))}>${segments}</div><div class="acts"><select class="sel" data-a="move" data-id="${item.id}" data-f="mv-${item.id}"${attr('data-sel', item.column)}${attr('aria-label', words.column)}${isMoving ? ' disabled' : ''}>${options}</select>${isMoving ? '<span class="sp mu"></span>' : `<span class="mu">${at + 1} / ${columns.length}</span>`}${link}</div></div>`
+  return `<div class="seg" role="img"${attr('aria-label', words.position(at + 1, columns.length))}>${segments}</div><div class="acts"><select class="sel" data-a="move" data-id="${item.id}" data-f="mv-${item.id}"${attr('data-sel', item.column)}${attr('aria-label', words.column)}${isMoving ? ' disabled' : ''}>${options}</select>${isMoving ? '<span class="sp mu"></span>' : `<span class="mu">${at + 1} / ${columns.length}</span>`}${after}</div>`
 }
 
 export const band = (v: BoardView, index: number) => {

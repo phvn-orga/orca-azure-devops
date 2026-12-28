@@ -160,6 +160,17 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
 
   const inScope = (snap: Snapshot, scope: Scope) => (id: number) => scope === 'all' || snap.mine.has(id) === (scope === 'mine')
 
+  /** An item the panel shows. A fresh read of the board forgets the rows, and an item's page may outlive its row: it is read again then. */
+  async function itemById(id: number): Promise<Item> {
+    const kept = details.get(id)
+    if (kept) return kept
+    const { def, mine, board } = await current(Infinity)
+    const [raw] = await azure.items(board.place.organization, board.place.project, [id], fieldsOf(def))
+    const item = itemOf(raw ?? fail({ kind: 'missing', detail: String(id) }), def, board.place, mine)
+    details.set(id, item)
+    return item
+  }
+
   const { panels } = orca
 
   panels.handle('connection', async () => {
@@ -222,7 +233,7 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
     attempt(async () => {
       const snap = await current(Infinity)
       const { organization: o, project: p } = snap.board.place
-      const item = details.get(id) ?? fail({ kind: 'missing', detail: String(id) })
+      const item = await itemById(id)
       const patch = movePatch(snap.def, item, column) ?? fail({ kind: 'refused', detail: 'type' })
       const moved = itemOf(await azure.update(o, p, id, patch), snap.def, snap.board.place, snap.mine)
       details.set(id, moved)
@@ -241,16 +252,17 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
     }),
   )
 
-  panels.handle('item.open', ({ id }) =>
-    attempt(async () => {
-      const { url } = details.get(id) ?? fail({ kind: 'missing', detail: String(id) })
-      const workspaceId = (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId ?? fail({ kind: 'orca', detail: 'noWorkspace' })
-      // No host method opens a tab of Orca's browser: its CLI does.
-      const selector = workspaceId.startsWith('folder:') ? workspaceId : `id:${workspaceId}`
-      const ran = await sources.run(orcaCli(), ['browser', 'tab', 'create', '--url', url, '--worktree', selector, '--focus', '--json'])
-      return ran.code === 0 ? null : fail({ kind: 'orca', detail: ran.stderr.trim() || ran.stdout.trim() || 'browser' })
-    }),
-  )
+  /** Opens an address in a tab of Orca's browser, in the focused workspace. */
+  async function openTab(url: string): Promise<null> {
+    const workspaceId = (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId ?? fail({ kind: 'orca', detail: 'noWorkspace' })
+    // No host method opens a tab of Orca's browser: its CLI does.
+    const selector = workspaceId.startsWith('folder:') ? workspaceId : `id:${workspaceId}`
+    const ran = await sources.run(orcaCli(), ['browser', 'tab', 'create', '--url', url, '--worktree', selector, '--focus', '--json'])
+    return ran.code === 0 ? null : fail({ kind: 'orca', detail: ran.stderr.trim() || ran.stdout.trim() || 'browser' })
+  }
+
+  panels.handle('item.open', ({ id }) => attempt(async () => openTab((await itemById(id)).url)))
+  panels.handle('link.open', ({ url }) => attempt(async () => (/^https?:\/\//i.test(url) && URL.canParse(url) ? openTab(new URL(url).href) : fail({ kind: 'refused', detail: url }))))
 
   panels.handle('item.comments', ({ id, count }) =>
     attempt(async () => {

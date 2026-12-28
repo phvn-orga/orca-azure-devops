@@ -34,7 +34,7 @@ export const STYLE = `
 * { box-sizing: border-box; min-width: 0; }
 html, body { height: 100%; margin: 0; }
 body { overflow: hidden; background: var(--bg); color: var(--fg); font: 400 13px/1.45 var(--orca-font-sans, Geist, system-ui, sans-serif); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
 button:disabled { cursor: default; }
 input { caret-color: var(--ac); }
@@ -106,8 +106,65 @@ svg.i { flex: none; display: block; }
 .acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sel { height: 28px; min-width: 150px; max-width: 100%; padding: 0 8px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--bg); font-size: 12px; font-weight: 550; cursor: pointer; }
 .sel:disabled { opacity: .6; cursor: progress; }
-.lk { display: inline-flex; align-items: center; gap: 5px; height: 28px; margin-left: auto; font-size: 12px; color: var(--mut); border-radius: var(--rs); transition: color var(--mo); }
-.lk:hover { color: var(--fg); }
+.ib { display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; border-radius: var(--rs); color: var(--mut); transition: background-color var(--mo), color var(--mo); }
+.ib:hover { background: var(--fill); color: var(--fg); }
+.hd .ib { width: 26px; height: 26px; margin: 0 -7px 0 -2px; }
+.cc { display: inline-flex; align-items: center; gap: 4px; }
+.meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin: 2px 0; font-size: 12px; }
+.meta dt { color: var(--mut); }
+.meta dd { margin: 0; font-weight: 550; }
+.b.go { width: 100%; height: 32px; }
+.b.go > span:first-child { flex: 1; }
+.b.go .cc { color: var(--mut); }
+
+/* An item's page */
+.ttl { padding: 12px var(--px) 0; }
+.ttl h2 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.ttl small { font-size: 12px; color: var(--mut); }
+.ttl .k { color: color-mix(in srgb, var(--c) var(--tint), var(--fg)); font-weight: 550; }
+.pad { display: flex; flex-direction: column; gap: 12px; padding: 12px var(--px) 14px; }
+.sec { display: flex; align-items: center; gap: 8px; height: 30px; margin: 0; padding: 0 var(--px); background: var(--body); border-block: 1px solid var(--line); font-size: 12px; font-weight: 600; }
+.cm { padding: 12px var(--px); border-bottom: 1px solid var(--line); }
+.cm header { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.cm header b { font-weight: 600; }
+.cm header .mu { margin-left: auto; white-space: nowrap; }
+.cm .av { flex: none; }
+.rep { font-size: 12px; font-weight: 550; color: var(--mut); border-radius: var(--rs); transition: color var(--mo); }
+.rep:hover { color: var(--fg); }
+/* What someone wrote */
+.md { margin: 6px 0; line-height: 1.5; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 6px 0; }
+.md :is(h1, h2, h3, h4, h5, h6) { margin: 12px 0 4px; font-size: 13px; font-weight: 620; }
+.md :is(ul, ol) { margin: 6px 0; padding-left: 20px; }
+.md li { margin: 3px 0; }
+.md :is(a, .at) { color: color-mix(in srgb, var(--ac) 82%, var(--fg)); }
+.md a { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.md .at { font-weight: 550; }
+.md code { font: 500 12px var(--orca-font-mono, monospace); background: var(--fill); padding: 1px 5px; border-radius: 4px; }
+.md pre { margin: 8px 0; padding: 8px 10px; overflow-x: auto; scrollbar-width: thin; background: var(--fill); border-radius: var(--rs); font: 12px/1.5 var(--orca-font-mono, monospace); }
+.md pre code { padding: 0; background: none; }
+.md blockquote { margin: 8px 0; padding-left: 10px; border-left: 2px solid var(--line2); color: var(--mut2); }
+.md hr { border: 0; border-top: 1px solid var(--line2); }
+.md .tb { margin: 8px 0; overflow-x: auto; scrollbar-width: thin; }
+.md table { border-collapse: collapse; font-size: 12px; }
+.md :is(th, td) { padding: 4px 6px; border: 1px solid var(--line2); text-align: left; vertical-align: top; min-width: 64px; }
+/* The box to write a comment */
+.foot { position: relative; flex: none; padding: 8px var(--px); background: var(--head); border-top: 1px solid var(--line2); }
+.box { padding: 7px 9px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--bg); }
+.box:focus-within { border-color: var(--foc); }
+.box textarea { display: block; width: 100%; max-height: 160px; padding: 0; border: 0; outline: 0; background: none; resize: none; field-sizing: content; caret-color: var(--ac); scrollbar-width: thin; }
+.box textarea:read-only { opacity: .6; }
+.ba { display: none; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 8px; font-size: 12px; }
+.box:is(:focus-within, .on) .ba { display: flex; }
+.who { position: absolute; z-index: 9; left: var(--px); right: var(--px); bottom: calc(100% - 2px); max-height: 260px; overflow-y: auto; scrollbar-width: thin; padding: 4px; border: 1px solid var(--line2); border-radius: var(--rl); background: var(--pop); box-shadow: 0 12px 28px -10px rgb(0 0 0 / .5); }
+.who button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 5px 8px; border-radius: var(--rs); }
+.who button:is(:hover, [aria-selected=true]) { background: var(--fill); }
+.who .av { flex: none; }
+.who :is(b, small) { display: block; }
+.who b { font-weight: 550; }
+.who small { font-size: 12px; color: var(--mut); }
 
 .more { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 var(--px); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--mut); transition: background-color var(--mo), color var(--mo); }
 .more:hover { background: var(--hov); color: var(--fg); }
@@ -135,6 +192,8 @@ svg.i { flex: none; display: block; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 9px; background: var(--c); }
 
 .toast { position: absolute; left: 50%; bottom: 40px; translate: -50%; z-index: 10; display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100% - 24px); min-height: 36px; padding: 6px 12px; border-radius: var(--rl); background: var(--pop); border: 1px solid var(--line2); box-shadow: 0 12px 28px -10px rgb(0 0 0 / .5); animation: in .16s cubic-bezier(.22, 1, .36, 1); }
+/* Over an item's page, it leaves the comment box in view */
+.foot ~ .toast { top: 42px; bottom: auto; }
 .toast svg { color: var(--bad); }
 .toast.good svg { color: var(--good); }
 

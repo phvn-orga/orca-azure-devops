@@ -13,6 +13,7 @@ export const PEOPLE_MAX = 8
 export const commentOf = (raw: Raw['comment'], me: string | null): Comment => ({
   id: raw.id,
   author: raw.createdBy?.displayName ?? '',
+  authorId: raw.createdBy?.id ?? '',
   isMine: me !== null && raw.createdBy?.id === me,
   at: Date.parse(raw.createdDate ?? '') || 0,
   html: raw.renderedText || (raw.format === 'html' ? (raw.text ?? '') : esc(raw.text ?? '')),

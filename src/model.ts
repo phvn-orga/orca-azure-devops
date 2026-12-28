@@ -83,6 +83,8 @@ export type Field = {
 export type Comment = {
   id: number
   author: string
+  /** What a reply mentions them by; empty when Azure DevOps does not say. */
+  authorId: string
   isMine: boolean
   /** When it was written, epoch milliseconds. */
   at: number
@@ -122,6 +124,9 @@ export type SentItem = {
   workspaceId: string
   terminalId: string | null
 }
+
+/** Comments an item's page loads at a time. */
+export const COMMENTS_PAGE = 20
 
 /** Items a column loads at a time. */
 export const PAGE = 20

@@ -18,11 +18,12 @@ function syncNode(live: Node, wanted: Node) {
   if (live.isEqualNode(wanted)) return
   if (live instanceof SVGElement) return live.replaceWith(wanted)
   const drawn = textOf(live)
+  // Read before the children: they are moved out of `wanted`.
+  const text = textOf(wanted)
   for (const a of [...live.attributes]) if (!wanted.hasAttribute(a.name)) live.removeAttribute(a.name)
   for (const a of wanted.attributes) if (live.getAttribute(a.name) !== a.value) live.setAttribute(a.name, a.value)
   syncChildren(live, wanted)
   // A field being typed in keeps what it holds until what is drawn for it changes.
-  const text = textOf(wanted)
   if (text === null || (text === drawn && live === document.activeElement)) return
   const field = live as HTMLInputElement
   if (field.value !== text) field.value = text

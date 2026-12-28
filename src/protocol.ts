@@ -26,6 +26,8 @@ declare module 'orca' {
     'item.move': { input: { id: number; column: string }; output: Result<Item> }
     /** Opens an item's page in a tab of Orca's own browser, in the focused workspace. */
     'item.open': { input: { id: number }; output: Result<null> }
+    /** Opens a web address a comment links to, the same way. */
+    'link.open': { input: { url: string }; output: Result<null> }
     /** The newest `count` comments of an item. */
     'item.comments': { input: { id: number; count: number }; output: Result<Comments> }
     /** Publishes a comment, in Markdown. Each `@Name` of `mentions` in the text becomes a mention of that person. */

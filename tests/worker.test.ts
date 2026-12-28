@@ -209,6 +209,18 @@ test('opens an item in Orca’s browser, in the focused workspace', async () => 
 
 const talk = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, text: `c${i + 1}`, format: 'markdown' as const, by: i % 2 ? ADA : GRACE, at: NOW - (count - i) * DAY }))
 
+test('opens an item and a comment’s link once the rows were forgotten; nothing but a web address', async () => {
+  const { worker, ran } = await start({ workspaceId: 'r1::/shop' })
+  await worker.request('board', { fresh: true })
+  const opened = () => ran.filter(r => r[1] === 'browser').map(r => r[5])
+  assert.deepEqual(await worker.request('item.open', { id: 2 }), { ok: true, value: null })
+  assert.deepEqual(await worker.request('link.open', { url: 'https://example.com/a b' }), { ok: true, value: null })
+  assert.deepEqual(opened(), ['https://dev.azure.com/acme/Shop/_workitems/edit/2', 'https://example.com/a%20b'])
+  for (const url of ['file:///etc/passwd', 'javascript:alert(1)', '--help', 'https://']) assert.equal((await worker.request('link.open', { url }) as { ok: boolean }).ok, false)
+  assert.equal(opened().length, 2)
+  assert.deepEqual(await worker.request('item.open', { id: 999 }), { ok: false, problem: { kind: 'missing', detail: '999' } })
+})
+
 test('an item carries its comment count and the fields of its form', async () => {
   const items = sampleItems().map(i => (i.id === 2 ? { ...i, mode: 'Plan' } : i))
   const { worker } = await start({ devops: fakeDevOps({ items, comments: { 2: talk(3) } }) })
@@ -224,7 +236,7 @@ test('reads the newest comments, across the pages Azure DevOps gives', async () 
   const got = unwrap(await worker.request('item.comments', { id: 2, count: 5 })) as Comments
   assert.equal(got.total, 7)
   assert.deepEqual(got.comments.map(c => c.id), [7, 6, 5, 4, 3])
-  assert.deepEqual(got.comments[1], { id: 6, author: 'Ada Lovelace', isMine: true, at: NOW - 2 * DAY, html: '<p>c6</p>' })
+  assert.deepEqual(got.comments[1], { id: 6, author: 'Ada Lovelace', authorId: ADA, isMine: true, at: NOW - 2 * DAY, html: '<p>c6</p>' })
   assert.equal(got.comments[0]!.isMine, false)
   const all = unwrap(await worker.request('item.comments', { id: 2, count: 50 })) as Comments
   assert.equal(all.comments.length, 7)
