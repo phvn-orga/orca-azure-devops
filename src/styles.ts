@@ -19,6 +19,7 @@ export const STYLE = `
   --rl: var(--orca-radius, 10px); --r: calc(var(--rl) * .8); --rs: calc(var(--rl) * .6);
   --px: 12px; --mo: .15s cubic-bezier(.4, 0, .2, 1);
   --bad: color-mix(in srgb, var(--orca-destructive) 88%, var(--fg));
+  --good: color-mix(in srgb, #147638 88%, var(--fg)); --warn: color-mix(in srgb, #ca8a04 50%, var(--fg));
   /* A work item type's own colour, brought towards the text so it reads on any ground. */
   --tint: 78%;
   color-scheme: light;
@@ -26,6 +27,7 @@ export const STYLE = `
 :root.dark {
   --pop: color-mix(in srgb, var(--fg) 10%, var(--bg)); --body: color-mix(in srgb, var(--fg) 5%, var(--bg));
   --bad: color-mix(in srgb, var(--orca-destructive) 82%, var(--fg));
+  --good: color-mix(in srgb, #86efac 86%, var(--bg)); --warn: color-mix(in srgb, #eab308 88%, var(--fg));
   --tint: 70%;
   color-scheme: dark;
 }
@@ -73,9 +75,17 @@ svg.i { flex: none; display: block; }
 .cv { color: var(--mut); display: flex; flex: none; transition: transform var(--mo); }
 .pg[aria-expanded=false] > .cv { transform: rotate(-90deg); }
 
-.tsk { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 10px; align-items: start; width: 100%; padding: 9px var(--px); transition: background-color var(--mo), color var(--mo); }
-.tsk:hover, .tsk[aria-expanded=true] { --mut: var(--mut2); background: var(--hov); }
-.it { border-bottom: 1px solid var(--line); }
+.tsk { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 10px; align-items: start; width: 100%; padding: 9px var(--px); }
+.it { position: relative; border-bottom: 1px solid var(--line); transition: background-color var(--mo), color var(--mo); }
+.it:is(:hover, .o, .act) { --mut: var(--mut2); background: var(--hov); }
+/* Hands the item to an agent: under who has it, seen when the row is pointed at or in use */
+.hand { position: absolute; top: 32px; right: 8px; width: 24px; height: 22px; display: grid; place-items: center; border-radius: var(--rs); color: var(--mut); opacity: 0; transition: opacity var(--mo), background-color var(--mo), color var(--mo); }
+.it:is(:hover, :focus-within, .o, .act) .hand { opacity: 1; }
+.hand:hover, .hand[aria-expanded=true] { background: var(--fill); color: var(--fg); }
+@media (hover: none) { .hand { opacity: 1; } }
+/* Where it went */
+.tto { display: flex; align-items: center; gap: 4px; max-width: calc(100% - 76px); margin: -5px 0 9px 36px; font-size: 12px; color: var(--mut); border-radius: var(--rs); transition: color var(--mo); }
+.tto:hover { color: var(--fg); }
 .ty { width: 12px; height: 12px; margin-top: 3px; border-radius: 3px; border: 1.75px solid var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
 .tsk b { display: block; font-weight: 550; line-height: 1.4; }
 .tsk small { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 2px; font-size: 12px; color: var(--mut); }
@@ -88,7 +98,7 @@ svg.i { flex: none; display: block; }
 .av.me { background: color-mix(in srgb, var(--ac) 24%, transparent); color: var(--fg); }
 
 /* What a row unfolds */
-.det { display: flex; flex-direction: column; gap: 8px; padding: 0 var(--px) 12px 36px; background: var(--hov); }
+.det { display: flex; flex-direction: column; gap: 8px; padding: 0 var(--px) 12px 36px; }
 .seg { display: flex; gap: 2px; }
 .seg i { flex: 1; height: 4px; border-radius: 4px; background: var(--fill); }
 .seg i.past { background: color-mix(in srgb, var(--ac) 45%, transparent); }
@@ -118,9 +128,15 @@ svg.i { flex: none; display: block; }
 .op:is(:hover, [aria-current=true]) { background: var(--hov); }
 .op > span { flex: 1; }
 .op svg { color: var(--mut); }
+.op small { display: block; font-size: 12px; color: var(--mut); }
+.pop .wait { border: 0; height: 30px; padding: 0 8px; }
+.pop .ac { max-height: 240px; overflow-y: auto; scrollbar-width: thin; }
+.pop:focus { outline: 0; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 9px; background: var(--c); }
 
 .toast { position: absolute; left: 50%; bottom: 40px; translate: -50%; z-index: 10; display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100% - 24px); min-height: 36px; padding: 6px 12px; border-radius: var(--rl); background: var(--pop); border: 1px solid var(--line2); box-shadow: 0 12px 28px -10px rgb(0 0 0 / .5); animation: in .16s cubic-bezier(.22, 1, .36, 1); }
 .toast svg { color: var(--bad); }
+.toast.good svg { color: var(--good); }
 
 /* Waiting, problems and setting up */
 .sp { width: 12px; height: 12px; border-radius: 9px; border: 1.75px solid currentColor; border-right-color: transparent; animation: sp 1s steps(12, end) infinite; flex: none; }

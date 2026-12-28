@@ -1,6 +1,7 @@
 // The plugin's worker: it signs in to Azure DevOps, reads the board the panel
-// shows and moves its items. The panel asks; nothing runs while no panel does,
-// and Orca stops the worker when it stays idle.
+// shows, moves its items and hands them to agents (./send). The panel asks;
+// nothing runs while no panel does, and Orca stops the worker when it stays
+// idle.
 //
 // A board is read whole once (its definition and every column's ids, which
 // cost little), then its rows page by page as the panel opens columns. What is
@@ -16,6 +17,7 @@ import { columnQuery, defOf, fieldsOf, itemOf, mineQuery, movePatch } from './bo
 import type { BoardDef } from './board'
 import type { Board, Item, Place, Problem, Protection, Result, Scope } from './model'
 import { runCli } from './run'
+import { createSend } from './send'
 
 /** What the worker reaches the world through; the tests give their own. */
 export const SOURCES: { fetch: Fetch; run: typeof runCli; now: () => number } = {
@@ -66,6 +68,12 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
   const auth = createAuth({ run: sources.run, secrets: orca.secrets, now: sources.now })
   const azure = createAzure({ fetch: sources.fetch, auth })
   const details = new Map<number, Item>()
+  const send = createSend({
+    orca,
+    run: sources.run,
+    onChange: sent => orca.panels.post('sent', sent),
+    onLate: (id, problem) => orca.panels.post('notSent', { id, problem }),
+  })
   let snapshot: Snapshot | null = null
   let reading: { key: string; done: Promise<Snapshot> } | null = null
   let isStopped = false
@@ -134,12 +142,18 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
     try {
       const got = await done
       // A read for a board shown no longer is dropped.
-      if (reading?.done === done) snapshot = got
+      if (reading?.done === done) {
+        snapshot = got
+        keepSent(got)
+      }
       return got
     } finally {
       if (reading?.done === done) reading = null
     }
   }
+
+  /** An item in the last column, or on the board no longer, is done: where it was sent is forgotten. */
+  const keepSent = ({ board, def, ids }: Snapshot) => void send.keep(board.place.board, new Set(def.columns.slice(0, -1).flatMap(c => ids.get(c.name) ?? [])))
 
   const inScope = (snap: Snapshot, scope: Scope) => (id: number) => scope === 'all' || snap.mine.has(id) === (scope === 'mine')
 
@@ -217,7 +231,20 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
           return { ...c, total: { mine: own, team: all.length - own, all: all.length } }
         }),
       }
+      keepSent(snap)
       return moved
     }),
   )
+
+  panels.handle('item.targets', () => send.targets())
+  panels.handle('item.send', ({ id, to }) =>
+    attempt(async () => {
+      const snap = await current(Infinity)
+      const item = details.get(id) ?? fail({ kind: 'missing', detail: String(id) })
+      const got = await send.send(item, snap.board.place.board, to)
+      return got.ok ? null : fail(got.problem)
+    }),
+  )
+  panels.handle('sent', () => send.view())
+  panels.handle('sent.show', ({ url }) => send.show(url))
 }

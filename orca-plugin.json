@@ -3,12 +3,12 @@
   "manifestVersion": 2,
   "id": "azure-boards",
   "name": "Azure Boards",
-  "version": "0.1.0",
-  "description": "An Azure Boards board beside your agents: its columns as the board defines them, your work items and the team's, and moving them from column to column.",
+  "version": "0.2.0",
+  "description": "An Azure Boards board beside your agents: its columns as the board defines them, your work items and the team's, moving them from column to column and handing them to an agent.",
   "license": "MIT",
   "repository": "https://github.com/phvn-orga/orca-azure-devops",
   "engines": {
-    "orca": ">=1.4.291"
+    "orca": ">=1.4.321"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -34,6 +34,24 @@
     },
     {
       "kind": "secrets:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "workspace:create"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "terminal:send"
     }
   ]
 }

@@ -47,5 +47,15 @@ export const sayProblem = (problem: Problem, words: Words) => {
       if (problem.detail === 'empty') return p.empty
       if (problem.detail === 'type') return words.noType
       return `${p.refused} ${problem.detail}`
+    case 'orca':
+      switch (problem.detail) {
+        case 'agentGone':
+        case 'agentAsks':
+        case 'noWorkspace':
+        case 'projectGone':
+        case 'notTaken':
+          return p[problem.detail]
+      }
+      return `${p.orca} ${problem.detail}`
   }
 }

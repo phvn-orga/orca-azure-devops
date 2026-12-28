@@ -102,6 +102,28 @@ test('moves an item: its column and the state the column takes, its revision tes
   assert.equal(done.items[0]!.id, 4)
 })
 
+test('hands an item to an open agent, and forgets it once it reaches the last column', async () => {
+  const { worker, host } = await start()
+  host.respond('workspace.readContext', { workspaceId: 'w1', branch: 'main', displayName: 'main', terminals: [] })
+  host.respond('agents.list', { agents: [{ terminalId: 't1', title: 'Checkout', agent: 'claude', state: 'done', stateStartedAt: NOW }] })
+  host.respond('terminal.sendText', { accepted: true })
+  await worker.request('board', {})
+  const to = { kind: 'agent', terminalId: 't1' } as const
+  assert.deepEqual(await worker.request('item.send', { id: 4, to }), { ok: false, problem: { kind: 'missing', detail: '4' } })
+  await worker.request('items', { column: 'Review', scope: 'all', count: 20 })
+  assert.deepEqual(await worker.request('item.send', { id: 4, to }), { ok: true, value: null })
+  const [typed] = host.callsOf('terminal.sendText') as { text: string }[]
+  assert.match(typed!.text, /#4 "Work item 4" \(https:\/\/dev\.azure\.com\/acme\/Shop\/_workitems\/edit\/4\)/)
+  // A fresh read of the board keeps it.
+  await worker.request('board', { fresh: true })
+  assert.deepEqual((await worker.request('sent')).map(s => [s.id, s.board, s.title]), [[4, 'b1', 'Checkout']])
+  await worker.request('items', { column: 'Review', scope: 'all', count: 20 })
+  unwrap(await worker.request('item.move', { id: 4, column: 'Done' }))
+  assert.deepEqual(await worker.request('sent'), [])
+  assert.deepEqual(worker.posts.filter(p => p.event === 'sent').map(p => (p.payload as unknown[]).length), [1, 0])
+  assert.deepEqual(host.refusals, [])
+})
+
 test('refuses to move an item to a column that takes no item of its type', async () => {
   const { worker, devops } = await start()
   await worker.request('board', {})
