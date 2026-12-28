@@ -9,8 +9,9 @@ import { $, morph, toggleFold } from './dom'
 import { sayProblem } from './format'
 import { wordsFor } from './i18n'
 import { icon } from './icons'
-import type { Board, Connection, Item, Page, Place, Problem, Result, Scope } from './model'
+import type { Board, Connection, Item, Page, Place, Problem, Result, Scope, SendTo, SentItem } from './model'
 import { PAGE, SCOPES } from './model'
+import type { Sending } from './send-view'
 import { STYLE } from './styles'
 import { boardView, problemView, setupView, waiting } from './view'
 import type { Form } from './view'
@@ -37,6 +38,10 @@ const asking = new Set<string>()
 let folds: Record<string, Record<string, boolean>> = {}
 const openItems = new Set<number>()
 const moving = new Set<number>()
+/** Where the items handed to agents went. */
+let sent: SentItem[] = []
+/** The menu that hands an item to an agent. */
+let sending: Sending | null = null
 let isMenuOpen = false
 let isReading = false
 let problem = ''
@@ -91,6 +96,8 @@ function drawNow() {
           isOpen,
           openItems,
           moving,
+          sent,
+          sending,
           isMenuOpen,
           isReading,
           canOpenLinks: !!orca.shell,
@@ -101,8 +108,27 @@ function drawNow() {
           ? problemView(words, problem)
           : waiting(words)
   morph(document.body, html)
+  placeSending()
   // A select shows what the state says, not what the person last picked in it.
   for (const select of document.querySelectorAll<HTMLSelectElement>('select[data-sel]')) if (select.value !== select.dataset.sel) select.value = select.dataset.sel ?? ''
+}
+
+const handOf = (id: number) => $(`[data-f="hand-${id}"]`)
+
+/** Puts the send menu under its row's button, or over it where there is more room; closes it once the row is gone. */
+function placeSending() {
+  const menu = $('.pop.send')
+  if (!sending || !menu) return
+  const from = handOf(sending.id)?.getBoundingClientRect()
+  if (!from) {
+    sending = null
+    return draw()
+  }
+  const frame = $('#panel')!.getBoundingClientRect()
+  const under = from.bottom - frame.top + 4
+  const top = under + menu.offsetHeight + 8 <= frame.height ? under : from.top - frame.top - menu.offsetHeight - 4
+  menu.style.top = `${Math.max(8, Math.min(top, frame.height - menu.offsetHeight - 8))}px`
+  menu.style.left = `${Math.max(6, from.right - frame.left - menu.offsetWidth)}px`
 }
 
 async function fold(button: HTMLElement, flip: () => void, body: string) {
@@ -124,10 +150,10 @@ async function fold(button: HTMLElement, flip: () => void, body: string) {
   }
 }
 
-function toast(text: string) {
+function toast(text: string, isGood = false) {
   $('.toast')?.remove()
-  const el = Object.assign(document.createElement('div'), { className: 'toast', role: 'status' })
-  el.innerHTML = `${icon('circle-alert', 14, 2)}<span></span>`
+  const el = Object.assign(document.createElement('div'), { className: `toast${isGood ? ' good' : ''}`, role: 'status' })
+  el.innerHTML = `${icon(isGood ? 'check' : 'circle-alert', 14, 2)}<span></span>`
   el.querySelector('span')!.textContent = text
   ;($('#panel') ?? document.body).append(el)
   setTimeout(() => el.remove(), 6000)
@@ -220,6 +246,47 @@ async function move(id: number, column: string) {
   draw()
 }
 
+// ---- Handing an item to an agent ----
+
+/** Draws the send menu's step, and puts the focus in it. */
+function enterSending() {
+  drawNow()
+  const menu = $('.pop.send')
+  ;($('button', menu ?? undefined) ?? menu)?.focus({ preventScroll: true })
+}
+
+function closeSending(isFocused = false) {
+  if (!sending) return
+  const { id } = sending
+  sending = null
+  drawNow()
+  if (isFocused) handOf(id)?.focus({ preventScroll: true })
+}
+
+async function openSending(id: number) {
+  const mine: Sending = { id, targets: null, type: null }
+  sending = mine
+  enterSending()
+  mine.targets = await orca.plugin.request('item.targets').catch(() => ({ agents: [], types: [], projects: [] }))
+  if (sending === mine) enterSending()
+}
+
+async function sendTo(to: SendTo, name: string) {
+  if (!sending) return
+  const { id } = sending
+  closeSending(true)
+  const got = await ask(orca.plugin.request('item.send', { id, to }))
+  if (got.ok) toast(words.sent(name), true)
+  else toast(words.notSent(id, sayProblem(got.problem, words)))
+}
+
+async function showSent(id: number) {
+  const url = itemById(id)?.url
+  if (!url) return
+  const got = await ask(orca.plugin.request('sent.show', { url }))
+  if (!got.ok) toast(sayProblem(got.problem, words))
+}
+
 // ---- Picking a board ----
 
 async function openSetup(message: string | null = null) {
@@ -238,6 +305,7 @@ async function openSetup(message: string | null = null) {
     canCancel: !!board,
   }
   isMenuOpen = false
+  sending = null
   mode = 'setup'
   draw()
   if (connection.auth === 'none') return
@@ -344,9 +412,26 @@ function onClick(e: MouseEvent) {
     draw()
     if (!button) return
   }
+  if (sending && !target.closest('.pop') && button?.dataset.a !== 'hand') closeSending()
   if (!button || button.hasAttribute('disabled')) return
   const { a, v = '', id = '' } = button.dataset
+  const targets = sending?.targets
   switch (a) {
+    case 'hand':
+      return sending?.id === Number(id) ? closeSending(true) : void openSending(Number(id))
+    case 'workspace':
+      if (!sending) return
+      sending.type = v || null
+      return enterSending()
+    case 'send-agent':
+      return void sendTo({ kind: 'agent', terminalId: v }, targets?.agents.find(t => t.terminalId === v)?.title ?? words.agent)
+    case 'send-new':
+      return void sendTo({ kind: 'newAgent', type: v }, words.aNewAgent(targets?.types.find(t => t.id === v)?.name ?? v))
+    case 'send-workspace':
+      if (!sending?.type) return
+      return void sendTo({ kind: 'newWorkspace', type: sending.type, projectId: v }, words.aNewWorkspace(targets?.projects.find(p => p.id === v)?.name ?? v))
+    case 'show-sent':
+      return void showSent(Number(id))
     case 'scope':
       return pickScope(v as Scope)
     case 'fold': {
@@ -425,6 +510,7 @@ function onKey(e: KeyboardEvent) {
     $<HTMLElement>('.pick')?.focus()
     return
   }
+  if (e.key === 'Escape' && sending) return closeSending(true)
   const tab = (e.target as Element).closest<HTMLElement>('[role=tab]')
   if (tab && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
     const at = SCOPES.indexOf(tab.dataset.v as Scope)
@@ -460,10 +546,22 @@ async function start() {
   document.addEventListener('click', onClick)
   document.addEventListener('change', onChange)
   document.addEventListener('keydown', onKey)
+  // The rows moved under the send menu.
+  document.addEventListener('scroll', e => (e.target as Element).id === 'scroll' && closeSending(), { capture: true, passive: true })
+  addEventListener('resize', placeSending)
+  orca.plugin.on('sent', next => {
+    sent = next
+    draw()
+  })
+  orca.plugin.on('notSent', ({ id, problem }) => toast(words.notSent(id, sayProblem(problem, words))))
   setAccent()
   orca.on('theme', setAccent)
   restore(await orca.storage.get(UI_KEY).catch(() => null))
   drawNow()
+  void orca.plugin.request('sent').then(kept => {
+    sent = kept
+    draw()
+  }, () => {})
   const connection = await orca.plugin.request('connection').catch(() => null)
   if (!connection || connection.auth === 'none' || !connection.place) await openSetup()
   else await loadBoard(false)

@@ -68,6 +68,30 @@ export type Item = {
 /** One column's items for one scope: the first `items.length` of `total`. */
 export type Page = { items: Item[]; total: number }
 
+export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
+
+/** What the send menu offers: the agents open in the focused workspace, the agent types installed, the Git projects a workspace can be created in. */
+export type SendTargets = {
+  agents: { terminalId: string; title: string; state: AgentState; stateStartedAt: number }[]
+  types: { id: string; name: string }[]
+  projects: { id: string; name: string }[]
+}
+
+/** Where to send an item: an open agent, a new one in the focused workspace, or a new workspace of a project with an agent started in it. */
+export type SendTo = { kind: 'agent'; terminalId: string } | { kind: 'newAgent'; type: string } | { kind: 'newWorkspace'; type: string; projectId: string }
+
+/** Where an item was sent. Its URL names it: numbers repeat from one organization to another. */
+export type SentItem = {
+  id: number
+  url: string
+  /** The id of the board it was sent from. */
+  board: string
+  /** What the panel names it by: the agent's title, or the workspace's name. */
+  title: string
+  workspaceId: string
+  terminalId: string | null
+}
+
 /** Items a column loads at a time. */
 export const PAGE = 20
 
@@ -80,5 +104,7 @@ export type Problem =
   | { kind: 'missing'; detail: string }
   | { kind: 'network'; detail: string }
   | { kind: 'refused'; detail: string }
+  /** Orca's side of handing an item over: a code `sayProblem` knows, or Orca's own words. */
+  | { kind: 'orca'; detail: string }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; problem: Problem }

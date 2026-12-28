@@ -1,11 +1,12 @@
 // Runs a command-line tool by its argument vector: the worker asks the Azure
-// CLI for a token with it. Nothing here throws: what went wrong is in the
-// result. Taken from orca-cockpit, where it runs Orca's CLI and `gh`.
+// CLI for a token with it, and Orca's which agents are installed. Nothing here
+// throws: what went wrong is in the result. Taken from orca-cockpit.
 
 import { execFile } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { basename, delimiter, isAbsolute, join } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 
 /** `code` is null when the command did not start, or was stopped at its time limit. */
 export type Ran = {
@@ -78,4 +79,18 @@ export function runCli(command: string, args: string[], options: { timeoutMs?: n
       resolve(failed(String(e)))
     }
   })
+}
+
+/**
+ * Orca's CLI. Orca names it in its terminals (ORCA_CLI_COMMAND) but not to
+ * its plugins, whose PATH lacks it too: on Linux it is the launcher Orca
+ * keeps in its data folder, on Windows the one shipped beside the app, whose
+ * program runs this worker.
+ */
+export const orcaCli = (): string => {
+  if (process.env.ORCA_CLI_COMMAND) return process.env.ORCA_CLI_COMMAND
+  const name = process.platform === 'win32' ? 'orca.cmd' : 'orca-ide'
+  const shipped = join(dirname(process.execPath), 'resources', 'bin', name)
+  const places = process.platform === 'win32' ? [shipped] : [join(process.env.ORCA_USER_DATA_PATH || join(homedir(), '.config', 'orca'), 'linux-orca-cli-shim', name), shipped]
+  return places.find(p => existsSync(p)) ?? name
 }

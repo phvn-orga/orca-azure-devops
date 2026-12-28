@@ -2,7 +2,8 @@ import { assert, test } from 'orca/testing'
 
 import { ago, esc, initials, sayProblem, updated } from '../src/format'
 import { wordsFor } from '../src/i18n'
-import type { Board, Item, Page } from '../src/model'
+import type { Board, Item, Page, SendTargets, SentItem } from '../src/model'
+import { sendMenu } from '../src/send-view'
 import { band, boardView, row, setupView, tabs } from '../src/view'
 import type { BoardView, Form } from '../src/view'
 
@@ -52,6 +53,8 @@ const view = (more: Partial<BoardView> = {}): BoardView => ({
   isOpen: () => true,
   openItems: new Set(),
   moving: new Set(),
+  sent: [],
+  sending: null,
   isMenuOpen: false,
   isReading: false,
   canOpenLinks: true,
@@ -119,6 +122,49 @@ test('the menu lists the boards of the team, the one shown checked', () => {
   assert.match(html, /data-a="setup"/)
 })
 
+const TARGETS: SendTargets = {
+  agents: [
+    { terminalId: 't1', title: 'Fix the <login>', state: 'working', stateStartedAt: NOW - 5 * 60_000 },
+    { terminalId: 't2', title: 'Review', state: 'waiting', stateStartedAt: NOW - 3600_000 },
+  ],
+  types: [
+    { id: 'claude', name: 'Claude' },
+    { id: 'codex', name: 'Codex' },
+  ],
+  projects: [{ id: 'p1', name: 'shop' }],
+}
+const sentTo = (id: number, title: string): SentItem => ({ id, url: item(id).url, board: 'b1', title, workspaceId: 'w1', terminalId: 't1' })
+
+test('a row hands its item to an agent, and says where it went', () => {
+  const html = row(view(), item(7))
+  assert.match(html, /data-a="hand" data-id="7"[^>]*aria-expanded="false"/)
+  assert.ok(!html.includes('data-a="show-sent"'))
+  assert.match(row(view({ sending: { id: 7, targets: null, type: null } }), item(7)), /class="it act"[^>]*>.*data-a="hand"[^>]*aria-expanded="true"/)
+  const sent = view({ sent: [sentTo(7, 'A & B')] })
+  assert.match(row(sent, item(7)), /data-a="show-sent" data-id="7"[^>]*title="Sent to A &amp; B. Show it"/)
+  // The same number in another organization is another item.
+  assert.ok(!row(sent, item(7, { url: 'https://dev.azure.com/other/Shop/_workitems/edit/7' })).includes('data-a="show-sent"'))
+})
+
+test('the send menu: the open agents and their state, the installed ones, then a new workspace', () => {
+  assert.match(sendMenu({ id: 7, targets: null, type: null }, NOW, en), /Reading the open agents…/)
+  const html = sendMenu({ id: 7, targets: TARGETS, type: null }, NOW, en)
+  assert.match(html, /data-a="send-agent" data-v="t1".*Fix the &lt;login&gt;<small>Working · 5 min<\/small>.*data-v="t2".*<small>Needs you · 1 h<\/small>/)
+  assert.match(html, /data-a="send-new" data-v="claude".*data-a="send-new" data-v="codex"/)
+  // The first agent, the person's default, is the one a new workspace starts with.
+  assert.match(html, /data-a="workspace" data-v="claude"/)
+  const none = { agents: [], types: [], projects: [] }
+  assert.match(sendMenu({ id: 7, targets: none, type: null }, NOW, en), /No agent to send it to\./)
+  assert.ok(!sendMenu({ id: 7, targets: { ...TARGETS, projects: [] }, type: null }, NOW, en).includes('data-a="workspace"'))
+})
+
+test('the send menu, a new workspace: its agent, then its project', () => {
+  const html = sendMenu({ id: 7, targets: TARGETS, type: 'codex' }, NOW, fr)
+  assert.match(html, /aria-checked="true"[^>]*data-v="codex"/)
+  assert.match(html, /Créer dans.*data-a="send-workspace" data-v="p1"/)
+  assert.ok(!html.includes('data-a="send-agent"'))
+})
+
 const FORM: Form = { connection: { auth: 'cli', protection: 'os-keyring', place: null }, organizations: ['acme'], projects: null, teams: null, organization: 'acme', project: '', team: '', isBusy: false, problem: null, canCancel: false }
 
 test('picking a board: signed in, the lists one after the other', () => {
@@ -167,4 +213,6 @@ test('small helpers', () => {
   assert.equal(sayProblem({ kind: 'auth', detail: 'cli' }, en), en.problem.authCli)
   assert.equal(sayProblem({ kind: 'refused', detail: 'TF1: no' }, en), 'Azure DevOps refused: TF1: no')
   assert.equal(sayProblem({ kind: 'refused', detail: 'type' }, en), en.noType)
+  assert.equal(sayProblem({ kind: 'orca', detail: 'agentAsks' }, en), en.problem.agentAsks)
+  assert.equal(sayProblem({ kind: 'orca', detail: 'Setup failed' }, en), 'Orca refused: Setup failed')
 })

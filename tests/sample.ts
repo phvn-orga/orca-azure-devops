@@ -1,7 +1,7 @@
 // Invented data for the browser harness: a board as the worker would give it,
 // and a stand-in worker answering the panel's requests from it.
 
-import type { Board, Connection, Item, Page, Result, Scope } from '../src/model'
+import type { Board, Connection, Item, Page, Result, Scope, SendTargets, SendTo, SentItem } from '../src/model'
 
 const DAY = 24 * 3600_000
 const ok = <T>(value: T): Result<T> => ({ ok: true, value })
@@ -82,6 +82,19 @@ export function sampleWorker(now: number, options: { scene?: string; slowMs?: nu
       : options.scene === 'setup'
         ? { auth: 'cli', protection: 'os-keyring', place: null }
         : { auth: 'cli', protection: 'os-keyring', place: { organization: 'acme', project: 'Shop', team: 'Shop Team', board: 'b1' } }
+  const targets: SendTargets = {
+    agents: [
+      { terminalId: 't1', title: 'Rework the catalogue search', state: 'working', stateStartedAt: now - 4 * 60_000 },
+      { terminalId: 't2', title: 'Review the payment webhooks', state: 'waiting', stateStartedAt: now - 26 * 60_000 },
+    ],
+    types: [
+      { id: 'claude', name: 'Claude' },
+      { id: 'codex', name: 'Codex' },
+    ],
+    projects: ['shop', 'shop-mobile', 'design-system'].map(name => ({ id: name, name })),
+  }
+  let sent: SentItem[] = []
+  const heard: Record<string, (payload: any) => void> = {}
   const wait = () => new Promise(r => setTimeout(r, options.slowMs ?? 120))
   const answers: Record<string, (input: any) => unknown> = {
     connection: () => connection,
@@ -106,9 +119,21 @@ export function sampleWorker(now: number, options: { scene?: string; slowMs?: nu
       Object.assign(item, { column, state, changedAt: Date.now(), rev: item.rev + 1 })
       return ok(item)
     },
+    'item.targets': () => targets,
+    'item.send': ({ id: handed, to }: { id: number; to: SendTo }) => {
+      const agent = to.kind === 'agent' ? targets.agents.find(a => a.terminalId === to.terminalId) : undefined
+      if (agent?.state === 'waiting') return { ok: false, problem: { kind: 'orca', detail: 'agentAsks' } }
+      const { url, title } = items.find(i => i.id === handed)!
+      sent = [...sent.filter(s => s.url !== url), { id: handed, url, board: 'b1', title: agent?.title ?? (to.kind === 'newAgent' ? to.type : `${handed} ${title}`), workspaceId: 'w1', terminalId: 't1' }]
+      heard.sent?.(sent)
+      return ok(null)
+    },
+    sent: () => sent,
+    'sent.show': () => ok(null),
   }
   return {
     asked: [] as [string, unknown][],
+    on: (event: string, handler: (payload: any) => void) => ((heard[event] = handler), { dispose() {} }),
     async request(name: string, input?: unknown) {
       this.asked.push([name, input])
       await wait()

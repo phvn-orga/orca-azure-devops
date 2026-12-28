@@ -5,8 +5,10 @@
 import { ago, esc, initials, updated } from './format'
 import type { Words } from './i18n'
 import { icon } from './icons'
-import type { Board, Connection, Item, Page, Scope } from './model'
+import type { Board, Connection, Item, Page, Scope, SentItem } from './model'
 import { RECENT_DAYS, SCOPES } from './model'
+import { sendMenu } from './send-view'
+import type { Sending } from './send-view'
 
 export type BoardView = {
   words: Words
@@ -18,6 +20,9 @@ export type BoardView = {
   isOpen: (column: string) => boolean
   openItems: ReadonlySet<number>
   moving: ReadonlySet<number>
+  sent: readonly SentItem[]
+  /** The menu that hands an item to an agent; null when closed. */
+  sending: Sending | null
   isMenuOpen: boolean
   isReading: boolean
   canOpenLinks: boolean
@@ -48,7 +53,11 @@ export const row = (v: BoardView, item: Item) => {
   const face = item.assignee ? initials(item.assignee) : ''
   const av = `<span class="av${item.assignee ? (item.isMine ? ' me' : '') : ' nobody'}"${attr('title', who)}${attr('aria-label', who)}>${esc(face)}</span>`
   const button = `<button class="tsk" data-a="item" data-id="${item.id}" data-f="tsk-${item.id}" aria-expanded="${isOpen}" style="--c:${esc(colour)}"><span class="ty" aria-hidden="true"></span><span><b>${esc(item.title)}</b><small><span class="k">${esc(item.type)}</span><span>#${item.id} · ${esc(item.area)}</span></small></span><span class="v">${esc(ago(item.changedAt, v.now, words))}${av}<span class="cv">${icon('chevron-right', 14, 2.2)}</span></span></button>`
-  return `<div class="it" data-f="it-${item.id}">${button}${isOpen ? detail(v, item) : ''}</div>`
+  const isSending = v.sending?.id === item.id
+  const hand = `<button class="hand" data-a="hand" data-id="${item.id}" data-f="hand-${item.id}" aria-haspopup="menu" aria-expanded="${isSending}"${attr('title', words.hand)}${attr('aria-label', `${words.hand}: #${item.id}`)}>${icon('bot', 14)}</button>`
+  const sent = v.sent.find(s => s.url === item.url)
+  const to = sent ? `<button class="tto" data-a="show-sent" data-id="${item.id}" data-f="tto-${item.id}"${attr('title', words.showSent(sent.title))}${attr('aria-label', words.showSent(sent.title))}>${icon('bot', 12)}<span class="el">${esc(sent.title)}</span></button>` : ''
+  return `<div class="it${isOpen ? ' o' : ''}${isSending ? ' act' : ''}" data-f="it-${item.id}">${button}${hand}${to}${isOpen ? detail(v, item) : ''}</div>`
 }
 
 export const detail = (v: BoardView, item: Item) => {
@@ -101,9 +110,9 @@ export const menu = (v: BoardView) => {
   return `<div class="pop" role="menu" data-f="menu"><h5>${esc(words.boards(board.place.team))}</h5>${boards}<hr><button class="op" role="menuitem" data-a="setup" data-f="setup">${icon('settings', 14)}<span>${esc(words.change)}</span></button></div>`
 }
 
-/** The whole board: head, tabs, columns, status bar, and the menu when it is open. */
+/** The whole board: head, tabs, columns, status bar, and the menu that is open. */
 export const boardView = (v: BoardView) =>
-  `<div class="panel" id="panel">${head(v)}${tabs(v)}<div class="scroll" id="scroll">${v.board.columns.map((_, i) => band(v, i)).join('')}</div>${statusBar(v)}${v.isMenuOpen ? menu(v) : ''}</div>`
+  `<div class="panel" id="panel">${head(v)}${tabs(v)}<div class="scroll" id="scroll">${v.board.columns.map((_, i) => band(v, i)).join('')}</div>${statusBar(v)}${v.isMenuOpen ? menu(v) : ''}${v.sending ? sendMenu(v.sending, v.now, v.words) : ''}</div>`
 
 export const waiting = (words: Words) => `<div class="panel" id="panel"><div class="empty"><span class="row"><span class="sp"></span>${esc(words.readingBoard)}</span></div></div>`
 

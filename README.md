@@ -1,6 +1,6 @@
 # orca-azure-devops
 
-An [Orca](https://github.com/stablyai/orca) panel that shows an Azure Boards board beside your agents: one band per column of the board, your work items and the team's, and moving an item from column to column.
+An [Orca](https://github.com/stablyai/orca) panel that shows an Azure Boards board beside your agents: one band per column of the board, your work items and the team's, moving an item from column to column, and handing it to an agent.
 
 Orca reads pull requests from Azure DevOps but not its work items, and a plugin cannot add a source to Orca's own Tasks view. This panel fills the gap in the right sidebar.
 
@@ -13,15 +13,24 @@ Orca reads pull requests from Azure DevOps but not its work items, and a plugin 
 | **Columns** | One band per column, built from the board's own definition, so any process and any column layout show as they are. Empty columns, the first one (the backlog) and the last one start folded. The last column keeps the items that reached it within 14 days, as a board does. |
 | **Rows** | Type, title, number, area, how long since it changed, who has it. A column loads 20 rows at a time. |
 | **A row unfolded** | Where the item stands on the board, a list to move it to another column, and a link to open it in Azure DevOps. |
+| **The robot on a row** | Hands the item to an agent. Once handed over, the row names the agent or the workspace it went to, and a press on that name shows it. |
 | **Status bar** | The organization and project, when the board was read, and a button to read it again. While the panel is open it reads the board again every three minutes. |
 
 The panel takes the colours of your Orca theme, and speaks French when Orca does.
 
 Moving an item sets the board's column and the state that column takes for the item's type. A column that takes no item of that type is greyed out. If the item changed meanwhile, the move is refused rather than overwriting the change.
 
+## Handing an item to an agent
+
+The menu offers the agents open in the focused workspace, a new agent there, and a new workspace of one of your Git projects, named after the item, with an agent started in it. An agent that waits for your answer is refused: it would take the prompt as that answer.
+
+The agent gets the item's number, title and link, and is told to read its description, its acceptance criteria and its comments first. It reads them itself, so it needs its own access to Azure DevOps, such as its MCP server or the Azure CLI. Handing an item over changes nothing in Azure DevOps.
+
+The panel remembers where an item went until it reaches the last column or leaves the board.
+
 ## Requirements
 
-- Orca 1.4.291 or later, on Linux or Windows.
+- Orca 1.4.321 or later, on Linux or Windows.
 - Access to an Azure DevOps organization, through one of:
   - the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), signed in with `az login`;
   - a [personal access token](https://learn.microsoft.com/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate) with the **Work Items (Read & write)** scope, typed in the panel. Orca keeps it in its encrypted secrets, which needs a system keyring.
@@ -32,7 +41,7 @@ Moving an item sets the board's column and the state that column takes for the i
 orca-ide plugin install https://github.com/phvn-orga/orca-azure-devops --ref main
 ```
 
-`--ref main` lets `orca-ide plugin update` follow new versions. Orca asks you to approve what the plugin may do. On Windows the CLI is `orca`.
+`--ref main` lets `orca-ide plugin update` follow new versions. Orca asks you to approve what the plugin may do, and asks again when an update needs more. On Windows the CLI is `orca`.
 
 Open the **Azure Boards** panel in the right sidebar, then pick the organization, project and team.
 
