@@ -37,6 +37,20 @@ export const batchLine = (command: string, args: readonly string[]): string | nu
   return parts.map(p => `"${p.replace(/\\+$/, '$&$&')}"`).join(' ')
 }
 
+/**
+ * An address as a command can take it. A batch file is given no `%` (see
+ * batchLine), so on Windows spaces and accents go as they are: the browser
+ * encodes them again. What must stay encoded, such as `%2F`, still does.
+ */
+export const urlArgument = (url: string, platform: string = process.platform): string => {
+  if (platform !== 'win32') return url
+  try {
+    return decodeURI(url)
+  } catch {
+    return url
+  }
+}
+
 /** Where a command is, by its path or along PATH. cmd.exe says that one does not exist in the system's language, so it is looked for first. */
 const find = (command: string): string | undefined =>
   (isAbsolute(command) ? [command] : (process.env.PATH ?? '').split(delimiter).flatMap(dir => (dir ? [join(dir, command)] : []))).find(p => existsSync(p))

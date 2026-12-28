@@ -3,6 +3,7 @@ import type { MockHostOptions } from 'orca/testing'
 
 import { DEVOPS_RESOURCE, TOKEN_KEY } from '../src/auth'
 import type { Board, Comments, Page, Person, Place } from '../src/model'
+import { urlArgument } from '../src/run'
 import type { Ran } from '../src/run'
 import activate, { KEEP_MS, PLACE_KEY, colourOf, isPlace, sprintOf } from '../src/worker'
 import { ADA, COLUMN_FIELD, COLUMNS, DAY, GRACE, NOW, fakeDevOps, sampleItems } from './fake-devops'
@@ -215,7 +216,7 @@ test('opens an item and a comment’s link once the rows were forgotten; nothing
   const opened = () => ran.filter(r => r[1] === 'browser').map(r => r[5])
   assert.deepEqual(await worker.request('item.open', { id: 2 }), { ok: true, value: null })
   assert.deepEqual(await worker.request('link.open', { url: 'https://example.com/a b' }), { ok: true, value: null })
-  assert.deepEqual(opened(), ['https://dev.azure.com/acme/Shop/_workitems/edit/2', 'https://example.com/a%20b'])
+  assert.deepEqual(opened(), ['https://dev.azure.com/acme/Shop/_workitems/edit/2', urlArgument('https://example.com/a%20b')])
   for (const url of ['file:///etc/passwd', 'javascript:alert(1)', '--help', 'https://']) assert.equal((await worker.request('link.open', { url }) as { ok: boolean }).ok, false)
   assert.equal(opened().length, 2)
   assert.deepEqual(await worker.request('item.open', { id: 999 }), { ok: false, problem: { kind: 'missing', detail: '999' } })
@@ -265,6 +266,13 @@ test('finds the people a comment can mention', async () => {
   const after = devops.calls.length
   assert.deepEqual(unwrap(await worker.request('people', { query: ' ' })), [])
   assert.equal(devops.calls.length, after)
+})
+
+test('an address for a Windows batch file: what may be decoded is', () => {
+  assert.equal(urlArgument('https://dev.azure.com/acme/My%20Shop/%C3%A9', 'win32'), 'https://dev.azure.com/acme/My Shop/é')
+  assert.equal(urlArgument('https://example.com/a%2Fb', 'win32'), 'https://example.com/a%2Fb')
+  assert.equal(urlArgument('https://example.com/%E9', 'win32'), 'https://example.com/%E9')
+  assert.equal(urlArgument('https://example.com/a%20b', 'linux'), 'https://example.com/a%20b')
 })
 
 test('small helpers', () => {
