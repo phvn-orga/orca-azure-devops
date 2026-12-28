@@ -63,7 +63,38 @@ export type Item = {
   /** Last change, epoch milliseconds. */
   changedAt: number
   url: string
+  /** How many comments it has. */
+  comments: number
+  /** Its short fields that hold something, the ones the team added first. */
+  fields: Field[]
 }
+
+/** A field of an item, as its form shows it. */
+export type Field = {
+  /** Its reference name, such as `Custom.Module`. */
+  name: string
+  /** The form's label; null for a field the form does not show, which the panel names. */
+  label: string | null
+  value: string | number | boolean
+  /** Whether `value` is an ISO date. */
+  isDate: boolean
+}
+
+export type Comment = {
+  id: number
+  author: string
+  isMine: boolean
+  /** When it was written, epoch milliseconds. */
+  at: number
+  /** What Azure DevOps rendered. Anyone wrote it: the panel cleans it before it draws it. */
+  html: string
+}
+
+/** An item's newest comments, newest first: the first `comments.length` of `total`. */
+export type Comments = { comments: Comment[]; total: number }
+
+/** Someone a comment can mention. `id` is what Azure DevOps knows them by in the organization. */
+export type Person = { id: string; name: string; mail: string }
 
 /** One column's items for one scope: the first `items.length` of `total`. */
 export type Page = { items: Item[]; total: number }

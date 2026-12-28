@@ -41,6 +41,8 @@ const item = (id: number, more: Partial<Item> = {}): Item => ({
   isMine: true,
   changedAt: NOW - 2 * 24 * 3600_000,
   url: `https://dev.azure.com/acme/Shop/_workitems/edit/${id}`,
+  comments: 0,
+  fields: [],
   ...more,
 })
 

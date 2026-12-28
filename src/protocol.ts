@@ -1,5 +1,5 @@
 // The panel <-> worker contract, declared once: both sides read it.
-import type { Board, BoardSummary, Connection, Item, Page, Place, Problem, Result, Scope, SendTargets, SendTo, SentItem } from './model'
+import type { Board, BoardSummary, Comments, Connection, Item, Page, Person, Place, Problem, Result, Scope, SendTargets, SendTo, SentItem } from './model'
 
 export {}
 
@@ -26,6 +26,12 @@ declare module 'orca' {
     'item.move': { input: { id: number; column: string }; output: Result<Item> }
     /** Opens an item's page in a tab of Orca's own browser, in the focused workspace. */
     'item.open': { input: { id: number }; output: Result<null> }
+    /** The newest `count` comments of an item. */
+    'item.comments': { input: { id: number; count: number }; output: Result<Comments> }
+    /** Publishes a comment, in Markdown. Each `@Name` of `mentions` in the text becomes a mention of that person. */
+    'item.comment': { input: { id: number; text: string; mentions: Pick<Person, 'id' | 'name'>[] }; output: Result<null> }
+    /** The people of the organization a comment can mention, by the start of a name or an address. */
+    people: { input: { query: string }; output: Result<Person[]> }
     /** What the send menu offers now. */
     'item.targets': { output: SendTargets }
     /** Hands an item to an agent and keeps where it went. */

@@ -15,6 +15,7 @@ import { AzureError, createAzure, organizationName } from './azure'
 import type { Fetch, Raw } from './azure'
 import { columnQuery, defOf, fieldsOf, itemOf, mineQuery, movePatch } from './board'
 import type { BoardDef } from './board'
+import { commentOf, peopleOf, withMentions } from './comments'
 import type { Board, Item, Place, Problem, Protection, Result, Scope } from './model'
 import { orcaCli, runCli } from './run'
 import { createSend } from './send'
@@ -76,6 +77,8 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
   })
   let snapshot: Snapshot | null = null
   let reading: { key: string; done: Promise<Snapshot> } | null = null
+  /** Who is signed in, by organization. */
+  const me = new Map<string, string>()
   let isStopped = false
   stop = () => void (isStopped = true)
 
@@ -109,7 +112,7 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
       azure.currentIteration(o, p, t).catch(() => null),
       azure.types(o, p),
     ])
-    const def = defOf(p, raw, fields, settings)
+    const def = defOf(p, raw, fields, settings, types)
     const [mine = [], ...lists] = await Promise.all([azure.wiql(o, p, t, mineQuery(def)), ...def.columns.map(c => azure.wiql(o, p, t, columnQuery(def, c.name)))])
     const mineSet = new Set(mine)
     const ids = new Map(def.columns.map((c, i) => [c.name, lists[i] ?? []]))
@@ -171,6 +174,7 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
       if (!(await azure.check(name, basicHeader(token.trim())))) fail({ kind: 'auth', detail: 'pat' })
       await auth.saveToken(token.trim()).catch(() => fail({ kind: 'refused', detail: 'keyring' }))
       snapshot = null
+      me.clear()
       return null
     }),
   )
@@ -179,6 +183,7 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
     attempt(async () => {
       await auth.forgetToken()
       snapshot = null
+      me.clear()
       return null
     }),
   )
@@ -244,6 +249,34 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
       const selector = workspaceId.startsWith('folder:') ? workspaceId : `id:${workspaceId}`
       const ran = await sources.run(orcaCli(), ['browser', 'tab', 'create', '--url', url, '--worktree', selector, '--focus', '--json'])
       return ran.code === 0 ? null : fail({ kind: 'orca', detail: ran.stderr.trim() || ran.stdout.trim() || 'browser' })
+    }),
+  )
+
+  panels.handle('item.comments', ({ id, count }) =>
+    attempt(async () => {
+      const { organization: o, project: p } = (await current(Infinity)).board.place
+      const [read, mine] = await Promise.all([azure.comments(o, p, id, Math.max(1, count)), me.get(o) ?? azure.me(o).catch(() => null)])
+      if (mine) me.set(o, mine)
+      const item = details.get(id)
+      if (item) details.set(id, { ...item, comments: read.total })
+      return { comments: read.comments.map(c => commentOf(c, mine)), total: read.total }
+    }),
+  )
+
+  // Answers nothing of the new comment: a failure past the publication would pass for a refusal, and invite to publish twice.
+  panels.handle('item.comment', ({ id, text, mentions }) =>
+    attempt(async () => {
+      if (!isText(text)) fail({ kind: 'refused', detail: 'empty' })
+      const { organization: o, project: p } = (await current(Infinity)).board.place
+      await azure.addComment(o, p, id, withMentions(text.trim(), mentions))
+      return null
+    }),
+  )
+
+  panels.handle('people', ({ query }) =>
+    attempt(async () => {
+      if (!isText(query)) return []
+      return peopleOf(await azure.people((await current(Infinity)).board.place.organization, query.trim()))
     }),
   )
 

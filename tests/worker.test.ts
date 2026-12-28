@@ -2,10 +2,10 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { MockHostOptions } from 'orca/testing'
 
 import { DEVOPS_RESOURCE, TOKEN_KEY } from '../src/auth'
-import type { Board, Page, Place } from '../src/model'
+import type { Board, Comments, Page, Person, Place } from '../src/model'
 import type { Ran } from '../src/run'
 import activate, { KEEP_MS, PLACE_KEY, colourOf, isPlace, sprintOf } from '../src/worker'
-import { COLUMN_FIELD, COLUMNS, DAY, NOW, fakeDevOps } from './fake-devops'
+import { ADA, COLUMN_FIELD, COLUMNS, DAY, GRACE, NOW, fakeDevOps, sampleItems } from './fake-devops'
 
 const PLACE: Place = { organization: 'acme', project: 'Shop', team: 'Shop Team', board: null }
 const signedIn: Ran = { code: 0, stdout: JSON.stringify({ accessToken: 'cli-token', expires_on: (NOW + 3600_000) / 1000 }), stderr: '', isMissing: false }
@@ -205,6 +205,54 @@ test('opens an item in Orca’s browser, in the focused workspace', async () => 
   assert.equal(none.args, undefined)
   const refused = await open({ workspaceId: 'r1::/shop', browser: { code: 1, stdout: '', stderr: 'no window', isMissing: false } })
   assert.deepEqual(refused.got, { ok: false, problem: { kind: 'orca', detail: 'no window' } })
+})
+
+const talk = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, text: `c${i + 1}`, format: 'markdown' as const, by: i % 2 ? ADA : GRACE, at: NOW - (count - i) * DAY }))
+
+test('an item carries its comment count and the fields of its form', async () => {
+  const items = sampleItems().map(i => (i.id === 2 ? { ...i, mode: 'Plan' } : i))
+  const { worker } = await start({ devops: fakeDevOps({ items, comments: { 2: talk(3) } }) })
+  const page = unwrap(await worker.request('items', { column: 'Doing', scope: 'all', count: 5 })) as Page
+  const item = page.items.find(i => i.id === 2)!
+  assert.equal(item.comments, 3)
+  assert.deepEqual(item.fields, [{ name: 'Custom.Mode', label: 'Mode', isDate: false, value: 'Plan' }])
+  assert.deepEqual(page.items.find(i => i.id === 3)!.fields, [])
+})
+
+test('reads the newest comments, across the pages Azure DevOps gives', async () => {
+  const { worker, devops } = await start({ devops: fakeDevOps({ comments: { 2: talk(7) }, commentsPage: 2 }) })
+  const got = unwrap(await worker.request('item.comments', { id: 2, count: 5 })) as Comments
+  assert.equal(got.total, 7)
+  assert.deepEqual(got.comments.map(c => c.id), [7, 6, 5, 4, 3])
+  assert.deepEqual(got.comments[1], { id: 6, author: 'Ada Lovelace', isMine: true, at: NOW - 2 * DAY, html: '<p>c6</p>' })
+  assert.equal(got.comments[0]!.isMine, false)
+  const all = unwrap(await worker.request('item.comments', { id: 2, count: 50 })) as Comments
+  assert.equal(all.comments.length, 7)
+  // Who is signed in is asked once.
+  assert.equal(devops.calls.filter(c => c.url.includes('connectionData')).length, 1)
+})
+
+test('publishes a comment in Markdown, its mentions as Azure DevOps stores them', async () => {
+  const { worker, devops } = await start()
+  await worker.request('items', { column: 'Doing', scope: 'all', count: 5 })
+  assert.deepEqual(await worker.request('item.comment', { id: 2, text: ' @Grace Hopper **done** ', mentions: [{ id: GRACE, name: 'Grace Hopper' }] }), { ok: true, value: null })
+  const posts = devops.calls.filter(c => c.method === 'POST' && c.url.includes('/comments'))
+  assert.equal(posts.length, 1)
+  assert.deepEqual(posts[0]!.body, { text: `@<${GRACE}> **done**` })
+  assert.equal(new URL(posts[0]!.url).searchParams.get('format'), 'markdown')
+  assert.equal((unwrap(await worker.request('item.comments', { id: 2, count: 5 })) as Comments).total, 1)
+  // The row's count follows.
+  assert.equal((unwrap(await worker.request('items', { column: 'Doing', scope: 'all', count: 5 })) as Page).items.find(i => i.id === 2)!.comments, 1)
+  assert.deepEqual(await worker.request('item.comment', { id: 2, text: '  ', mentions: [] }), { ok: false, problem: { kind: 'refused', detail: 'empty' } })
+  assert.equal(devops.calls.filter(c => c.method === 'POST' && c.url.includes('/comments')).length, 1)
+})
+
+test('finds the people a comment can mention', async () => {
+  const { worker, devops } = await start()
+  assert.deepEqual(unwrap(await worker.request('people', { query: 'ada' })) as Person[], [{ id: ADA, name: 'Ada Lovelace', mail: 'ada@example.com' }])
+  const after = devops.calls.length
+  assert.deepEqual(unwrap(await worker.request('people', { query: ' ' })), [])
+  assert.equal(devops.calls.length, after)
 })
 
 test('small helpers', () => {

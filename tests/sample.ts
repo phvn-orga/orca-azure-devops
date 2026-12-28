@@ -54,6 +54,8 @@ export function sampleWorker(now: number, options: { scene?: string; slowMs?: nu
         isMine: person === 'Ada Lovelace',
         changedAt: now - (n % 9) * DAY - n * 3600_000,
         url: `https://dev.azure.com/acme/Shop/_workitems/edit/${id}`,
+        comments: 0,
+        fields: [],
       })
     }
   }
