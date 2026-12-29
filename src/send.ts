@@ -18,12 +18,16 @@ const ANSWER_MS = 25_000
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
+/** The board an item is sent from. */
+export type FromBoard = { id: string; name: string; team: string }
+
 /**
- * The agent reads the item itself: it names it by its number and its link, and says what to read first.
+ * The agent reads the item itself: the prompt names it by its number and its link, and says what to read first.
+ * The Claude Code mod finds the card in this first sentence (plugin/hooks/rules.ts): change both together.
  * Started from a comment, it does what the comment asks, and replies only once that is done.
  */
-export const promptFor = (item: Pick<Item, 'id' | 'title' | 'url'>, comment?: FromComment) => {
-  const prompt = `Work on the Azure DevOps work item #${item.id} "${oneLine(item.title)}" (${item.url}). Read its description, its acceptance criteria and its comments first.`
+export const promptFor = (item: Pick<Item, 'id' | 'title' | 'url'>, board: Pick<FromBoard, 'name' | 'team'>, comment?: FromComment) => {
+  const prompt = `Work on the Azure DevOps work item #${item.id} "${oneLine(item.title)}" (${item.url}), on the board "${oneLine(board.name)}" of the team "${oneLine(board.team)}". Read its description, its acceptance criteria and its comments first.`
   if (!comment) return prompt
   return `${prompt} Then act on comment ${comment.id} by ${oneLine(comment.author)}: do what it asks, which may take work before any answer. When that is done, draft a reply to the comment and show it to me before you publish it.`
 }
@@ -81,11 +85,11 @@ export function createSend(o: SendOptions) {
   const problemOf = (e: unknown): Problem => ({ kind: 'orca', detail: e instanceof Error ? e.message : String(e) })
 
   /** Does the sending; the message of what it throws is a code `sayProblem` knows, or Orca's own words. */
-  const deliver = async (item: Item, board: string, to: SendTo, comment?: FromComment): Promise<void> => {
-    const prompt = promptFor(item, comment)
+  const deliver = async (item: Item, board: FromBoard, to: SendTo, comment?: FromComment): Promise<void> => {
+    const prompt = promptFor(item, board, comment)
     const add = async (where: Pick<SentItem, 'title' | 'workspaceId' | 'terminalId'>) => {
       await ready
-      change([...sent.filter(s => s.url !== item.url || s.comment !== comment?.id), { id: item.id, url: item.url, board, ...where, ...(comment ? { comment: comment.id } : {}) }])
+      change([...sent.filter(s => s.url !== item.url || s.comment !== comment?.id), { id: item.id, url: item.url, board: board.id, ...where, ...(comment ? { comment: comment.id } : {}) }])
     }
     if (to.kind === 'newWorkspace') {
       const project = (await host.call('project.list')).projects.find(p => p.id === to.projectId)
@@ -125,7 +129,7 @@ export function createSend(o: SendOptions) {
       }
     },
 
-    async send(item: Item, board: string, to: SendTo, comment?: FromComment): Promise<Result<null>> {
+    async send(item: Item, board: FromBoard, to: SendTo, comment?: FromComment): Promise<Result<null>> {
       let isAnswered = false
       const done = deliver(item, board, to, comment).then(
         (): Result<null> => ({ ok: true, value: null }),

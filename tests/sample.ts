@@ -171,6 +171,8 @@ export function sampleWorker(now: number, options: { scene?: string; slowMs?: nu
   }
   return {
     asked: [] as [string, unknown][],
+    /** Posts an event to the panel, as the worker does. */
+    say: (event: string, payload: unknown) => heard[event]?.(payload),
     on: (event: string, handler: (payload: any) => void) => ((heard[event] = handler), { dispose() {} }),
     async request(name: string, input?: unknown) {
       this.asked.push([name, input])

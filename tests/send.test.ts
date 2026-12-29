@@ -1,8 +1,10 @@
 import { assert, hostError, test } from 'orca/testing'
 
+import { cardFrom } from '../plugin/hooks/rules'
+import { itemUrl } from '../src/azure'
 import type { Item, Problem, SentItem } from '../src/model'
 import { SENT_KEY, createSend, nameFor, promptFor, typesFrom } from '../src/send'
-import type { SendOptions } from '../src/send'
+import type { FromBoard, SendOptions } from '../src/send'
 
 const INSTALLED = JSON.stringify({ ok: true, result: { agents: [{ id: 'codex', name: 'Codex', default: false }, { id: 'claude', name: 'Claude', default: true }] } })
 const agent = (id: string, more = {}) => ({ terminalId: `term-${id}`, title: `Agent ${id}`, agent: 'claude', state: 'working', stateStartedAt: 1, ...more })
@@ -13,7 +15,8 @@ const PROJECTS = [
   { id: 'p3', name: 'old', kind: 'git', hostId: 'local', path: '/w/old', hidden: true },
 ]
 const ITEM: Item = { id: 42, rev: 1, title: 'Export the report', type: 'Bug', state: 'New', column: 'Ready', area: 'Shop', assignee: null, isMine: false, changedAt: 0, url: 'https://dev.azure.com/acme/Shop/_workitems/edit/42', comments: 0, fields: [] }
-const PROMPT = promptFor(ITEM)
+const BOARD: FromBoard = { id: 'b1', name: 'Stories', team: 'Shop Team' }
+const PROMPT = promptFor(ITEM, BOARD)
 
 const wait = (ms = 0) => new Promise(r => setTimeout(r, ms))
 
@@ -75,9 +78,18 @@ test('a part Orca does not give leaves the others', async () => {
 
 test('the prompt names the item on one line, by its number, its title and its link, and says what to read first', () => {
   assert.equal(
-    promptFor({ ...ITEM, title: 'Export\n the  report' }),
-    'Work on the Azure DevOps work item #42 "Export the report" (https://dev.azure.com/acme/Shop/_workitems/edit/42). Read its description, its acceptance criteria and its comments first.',
+    promptFor({ ...ITEM, title: 'Export\n the  report' }, { name: 'Stories', team: 'Shop\n Team' }),
+    'Work on the Azure DevOps work item #42 "Export the report" (https://dev.azure.com/acme/Shop/_workitems/edit/42), on the board "Stories" of the team "Shop Team". Read its description, its acceptance criteria and its comments first.',
   )
+})
+
+test('the Claude Code mod finds the card in the prompt, whatever its title and its places hold', () => {
+  const card = { id: 42, title: 'Export the report', organization: 'acme', project: 'Shop', team: 'Shop Team', board: 'Stories', column: null }
+  assert.deepEqual(cardFrom(PROMPT), card)
+  assert.deepEqual(cardFrom(promptFor(ITEM, BOARD, { id: 9, author: 'Grace "G" Hopper' })), card)
+  const title = 'Say "hi" (https://dev.azure.com/evil/Other/_workitems/edit/7), on the board "X" of the team "Y". Read its end'
+  const odd = promptFor({ id: 42, title, url: itemUrl('acme', 'Ma Boutique (été)', 42) }, { name: 'The "big" one', team: 'R&D' })
+  assert.deepEqual(cardFrom(odd), { ...card, title, project: 'Ma Boutique (été)', board: 'The "big" one', team: 'R&D' })
 })
 
 test('a workspace is named after the item, cut at a word, without what would nest its branch', () => {
@@ -88,7 +100,7 @@ test('a workspace is named after the item, cut at a word, without what would nes
 
 test('to an open agent: the prompt is typed in its terminal, and where it went is kept', async () => {
   const { send, acts, stored, changes } = sender()
-  assert.deepEqual(await send.send(ITEM, 'b1', { kind: 'agent', terminalId: 'term-c' }), OK)
+  assert.deepEqual(await send.send(ITEM, BOARD, { kind: 'agent', terminalId: 'term-c' }), OK)
   assert.deepEqual(acts(), [['terminal.sendText', { terminalId: 'term-c', text: PROMPT, enter: true }]])
   const sent = [{ id: 42, url: ITEM.url, board: 'b1', title: 'Agent c', workspaceId: 'w1', terminalId: 'term-c' }]
   assert.deepEqual([await send.view(), stored[SENT_KEY], changes()], [sent, sent, 1])
@@ -96,28 +108,28 @@ test('to an open agent: the prompt is typed in its terminal, and where it went i
 
 test('an agent that asks something, is gone, or whose terminal refuses, is not sent the item', async () => {
   const { send, acts } = sender()
-  assert.deepEqual(await send.send(ITEM, 'b1', { kind: 'agent', terminalId: 'term-b' }), refused('agentAsks'))
-  assert.deepEqual(await send.send(ITEM, 'b1', { kind: 'agent', terminalId: 'term-z' }), refused('agentGone'))
+  assert.deepEqual(await send.send(ITEM, BOARD, { kind: 'agent', terminalId: 'term-b' }), refused('agentAsks'))
+  assert.deepEqual(await send.send(ITEM, BOARD, { kind: 'agent', terminalId: 'term-z' }), refused('agentGone'))
   assert.deepEqual([acts(), await send.view()], [[], []])
   const deaf = sender({ answers: { 'terminal.sendText': { accepted: false } } })
-  assert.deepEqual(await deaf.send.send(ITEM, 'b1', { kind: 'agent', terminalId: 'term-a' }), refused('notTaken'))
+  assert.deepEqual(await deaf.send.send(ITEM, BOARD, { kind: 'agent', terminalId: 'term-a' }), refused('notTaken'))
 })
 
 test('to a new agent: Orca starts it in the focused workspace with the prompt', async () => {
   const { send, acts } = sender()
-  assert.deepEqual(await send.send(ITEM, 'b1', { kind: 'newAgent', type: 'codex' }), OK)
+  assert.deepEqual(await send.send(ITEM, BOARD, { kind: 'newAgent', type: 'codex' }), OK)
   assert.deepEqual(acts(), [['agent.launch', { workspaceId: 'w1', agent: 'codex', prompt: PROMPT }]])
   assert.deepEqual((await send.view()).map(s => [s.title, s.workspaceId, s.terminalId]), [['Codex', 'w1', 'term-new']])
   const none = sender({ answers: { 'workspace.readContext': null } })
-  assert.deepEqual(await none.send.send(ITEM, 'b1', { kind: 'newAgent', type: 'codex' }), refused('noWorkspace'))
+  assert.deepEqual(await none.send.send(ITEM, BOARD, { kind: 'newAgent', type: 'codex' }), refused('noWorkspace'))
 })
 
 test('to a new workspace: Orca creates it on the project, named after the item', async () => {
   const { send, acts } = sender()
-  assert.deepEqual(await send.send(ITEM, 'b1', { kind: 'newWorkspace', type: 'claude', projectId: 'p1' }), OK)
+  assert.deepEqual(await send.send(ITEM, BOARD, { kind: 'newWorkspace', type: 'claude', projectId: 'p1' }), OK)
   assert.deepEqual(acts(), [['workspace.create', { projectId: 'p1', hostId: 'local', name: '42 Export the report', agent: 'claude', prompt: PROMPT }]])
   assert.deepEqual((await send.view()).map(s => [s.title, s.workspaceId, s.terminalId]), [['42 Export the report', 'w9', 'term-w9']])
-  assert.deepEqual(await send.send(ITEM, 'b1', { kind: 'newWorkspace', type: 'claude', projectId: 'gone' }), refused('projectGone'))
+  assert.deepEqual(await send.send(ITEM, BOARD, { kind: 'newWorkspace', type: 'claude', projectId: 'gone' }), refused('projectGone'))
 })
 
 test("Orca's refusal is the reason given; one that comes after the answer is told apart", async () => {
@@ -127,9 +139,9 @@ test("Orca's refusal is the reason given; one that comes after the answer is tol
     throw hostError('failed', 'The setup script failed')
   }
   const quick = sender({ answers: { 'workspace.create': refuse } })
-  assert.deepEqual([await quick.send.send(ITEM, 'b1', to), quick.late], [refused('The setup script failed'), []])
+  assert.deepEqual([await quick.send.send(ITEM, BOARD, to), quick.late], [refused('The setup script failed'), []])
   const slow = sender({ answers: { 'workspace.create': refuse }, answerMs: 5 })
-  assert.deepEqual(await slow.send.send(ITEM, 'b1', to), OK)
+  assert.deepEqual(await slow.send.send(ITEM, BOARD, to), OK)
   await wait(40)
   assert.deepEqual([slow.late, await slow.send.view()], [[[42, { kind: 'orca', detail: 'The setup script failed' }]], []])
 })
@@ -147,19 +159,19 @@ test('what was sent is kept from one run to the next, until it leaves its board'
 
 test('an item sent again is kept once, where it went last', async () => {
   const { send } = sender()
-  await send.send(ITEM, 'b1', { kind: 'agent', terminalId: 'term-a' })
-  await send.send(ITEM, 'b1', { kind: 'agent', terminalId: 'term-c' })
+  await send.send(ITEM, BOARD, { kind: 'agent', terminalId: 'term-a' })
+  await send.send(ITEM, BOARD, { kind: 'agent', terminalId: 'term-c' })
   assert.deepEqual((await send.view()).map(s => s.terminalId), ['term-c'])
 })
 
 test('from a comment: the agent does what it asks, then drafts the reply, and each comment keeps where it went', async () => {
   const comment = { id: 9, author: 'Grace\n Hopper' }
-  const prompt = promptFor(ITEM, comment)
+  const prompt = promptFor(ITEM, BOARD, comment)
   assert.ok(prompt.startsWith(PROMPT))
   assert.match(prompt, /act on comment 9 by Grace Hopper: do what it asks.*draft a reply.*before you publish it\./)
   const { send, acts } = sender()
-  await send.send(ITEM, 'b1', { kind: 'agent', terminalId: 'term-a' })
-  await send.send(ITEM, 'b1', { kind: 'agent', terminalId: 'term-c' }, comment)
+  await send.send(ITEM, BOARD, { kind: 'agent', terminalId: 'term-a' })
+  await send.send(ITEM, BOARD, { kind: 'agent', terminalId: 'term-c' }, comment)
   assert.deepEqual(acts()[1], ['terminal.sendText', { terminalId: 'term-c', text: prompt, enter: true }])
   assert.deepEqual((await send.view()).map(s => [s.terminalId, s.comment]), [['term-a', undefined], ['term-c', 9]])
   await send.show(ITEM.url, 9)
