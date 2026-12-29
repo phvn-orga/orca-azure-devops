@@ -5,6 +5,7 @@ import { DEVOPS_RESOURCE, TOKEN_KEY } from '../src/auth'
 import type { Board, Comments, Page, Person, Place } from '../src/model'
 import { urlArgument } from '../src/run'
 import type { Ran } from '../src/run'
+import type { ApiServer } from '../src/server'
 import activate, { KEEP_MS, PLACE_KEY, colourOf, isPlace, sprintOf } from '../src/worker'
 import { ADA, COLUMN_FIELD, COLUMNS, DAY, GRACE, NOW, fakeDevOps, sampleItems } from './fake-devops'
 
@@ -17,12 +18,13 @@ const start = async (options: { cli?: Ran; storage?: MockHostOptions['storage'];
   const devops = options.devops ?? fakeDevOps()
   const clock = options.clock ?? { now: NOW }
   const ran: string[][] = []
+  const api = { file: '', onMoved: () => {} }
   const host = mockHost({ storage: options.storage ?? { [PLACE_KEY]: PLACE }, secrets: options.secrets, results: { 'secrets.protection': { status: 'os-keyring' }, 'workspace.readContext': options.workspaceId ? { workspaceId: options.workspaceId, branch: 'main', displayName: 'shop', terminals: [] } : null } })
   const worker = await mountWorker(
-    { default: orca => activate(orca, { fetch: devops.fetch, run: async (command, args) => (ran.push([command, ...args]), args[0] === 'browser' ? (options.browser ?? { ...signedIn, stdout: '{}' }) : (options.cli ?? signedIn)), now: () => clock.now }) },
+    { default: orca => activate(orca, { fetch: devops.fetch, run: async (command, args) => (ran.push([command, ...args]), args[0] === 'browser' ? (options.browser ?? { ...signedIn, stdout: '{}' }) : (options.cli ?? signedIn)), now: () => clock.now, serve: async given => (Object.assign(api, given), { close: async () => {} } as ApiServer) }) },
     { host },
   )
-  return { worker, devops, ran, host, clock }
+  return { worker, devops, ran, host, clock, api }
 }
 
 const unwrap = <T,>(r: { ok: true; value: T } | { ok: false; problem: unknown }): T => {
@@ -114,7 +116,7 @@ test('hands an item to an open agent, and forgets it once it reaches the last co
   await worker.request('items', { column: 'Review', scope: 'all', count: 20 })
   assert.deepEqual(await worker.request('item.send', { id: 4, to }), { ok: true, value: null })
   const [typed] = host.callsOf('terminal.sendText') as { text: string }[]
-  assert.match(typed!.text, /#4 "Work item 4" \(https:\/\/dev\.azure\.com\/acme\/Shop\/_workitems\/edit\/4\)/)
+  assert.match(typed!.text, /#4 "Work item 4" \(https:\/\/dev\.azure\.com\/acme\/Shop\/_workitems\/edit\/4\), on the board "Stories" of the team "Shop Team"\./)
   // A fresh read of the board keeps it.
   await worker.request('board', { fresh: true })
   assert.deepEqual((await worker.request('sent')).map(s => [s.id, s.board, s.title]), [[4, 'b1', 'Checkout']])
@@ -123,6 +125,24 @@ test('hands an item to an open agent, and forgets it once it reaches the last co
   assert.deepEqual(await worker.request('sent'), [])
   assert.deepEqual(worker.posts.filter(p => p.event === 'sent').map(p => (p.payload as unknown[]).length), [1, 0])
   assert.deepEqual(host.refusals, [])
+})
+
+test('a card a session moved: the panel is told, and a read under way is not taken for the board after the move', async () => {
+  const { worker, devops, api } = await start()
+  await worker.request('board', {})
+  const before = devops.calls.length
+  const early = worker.request('board', { fresh: true })
+  while (!devops.calls.slice(before).some(c => c.url.includes('/wiql'))) await new Promise(r => setImmediate(r))
+  devops.items.find(i => i.id === 4)!.column = 'Done'
+  api.onMoved()
+  const late = worker.request('board', { fresh: true })
+  await early
+  assert.equal((unwrap(await late) as Board).columns.find(c => c.name === 'Done')!.total.all, 2)
+  assert.equal(devops.calls.slice(before).filter(c => /\/boards\/b1/.test(c.url)).length, 2)
+  // What was read after the move is what is kept.
+  assert.equal((unwrap(await worker.request('items', { column: 'Review', scope: 'all', count: 20 })) as Page).total, 0)
+  assert.deepEqual(worker.posts.filter(p => p.event === 'moved').length, 1)
+  assert.match(api.file, /orca-azure-boards/)
 })
 
 test('refuses to move an item to a column that takes no item of its type', async () => {

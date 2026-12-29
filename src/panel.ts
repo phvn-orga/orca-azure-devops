@@ -56,6 +56,8 @@ const drafts = new Map<number, Draft>()
 let boardTop = 0
 let isMenuOpen = false
 let isReading = false
+/** The board has to be read again once the read under way ends. */
+let isStale = false
 let problem = ''
 let form: Form | null = null
 
@@ -179,11 +181,15 @@ async function ask<T>(work: Promise<Result<T>>): Promise<Result<T>> {
 const needsSetup = (p: Problem) => p.kind === 'auth' || (p.kind === 'missing' && (p.detail === 'place' || p.detail === 'board'))
 
 async function loadBoard(fresh: boolean) {
-  if (isReading) return
+  if (isReading) return void (isStale ||= fresh)
   isReading = true
   draw()
   const got = await ask(orca.plugin.request('board', { fresh }))
   isReading = false
+  if (isStale) {
+    isStale = false
+    return loadBoard(true)
+  }
   if (!got.ok) {
     if (needsSetup(got.problem)) return openSetup(sayProblem(got.problem, words))
     if (board && mode === 'board') {
@@ -222,6 +228,9 @@ async function loadPage(column: string, count: number) {
   asking.delete(key)
   if (!got.ok) return toast(sayProblem(got.problem, words))
   pages.set(pageKey(column, asked), got.value)
+  // The details open follow their item.
+  const shown = got.value.items.find(i => i.id === sheet?.item.id)
+  if (sheet && shown) sheet.item = shown
   draw()
 }
 
@@ -754,6 +763,7 @@ async function start() {
     draw()
   })
   orca.plugin.on('notSent', ({ id, problem }) => toast(words.notSent(id, sayProblem(problem, words))))
+  orca.plugin.on('moved', () => mode === 'board' && refresh())
   setAccent()
   orca.on('theme', setAccent)
   restore(await orca.storage.get(UI_KEY).catch(() => null))

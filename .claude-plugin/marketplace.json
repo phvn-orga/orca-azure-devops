@@ -1,0 +1,11 @@
+{
+  "name": "orca-azure-devops",
+  "owner": { "name": "phvn-orga" },
+  "plugins": [
+    {
+      "name": "azure-boards",
+      "source": "./plugin",
+      "description": "Lets Claude move the Azure Boards card its session was launched for."
+    }
+  ]
+}

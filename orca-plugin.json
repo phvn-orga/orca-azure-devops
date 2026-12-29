@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "azure-boards",
   "name": "Azure Boards",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "An Azure Boards board beside your agents: its columns as the board defines them, your work items and the team's, moving them from column to column and handing them to an agent.",
   "license": "MIT",
   "repository": "https://github.com/phvn-orga/orca-azure-devops",

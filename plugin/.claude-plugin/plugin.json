@@ -1,0 +1,6 @@
+{
+  "name": "azure-boards",
+  "version": "0.1.0",
+  "description": "Gives a session launched from the Azure Boards panel for Orca a tool to move its card from column to column as the work advances.",
+  "license": "MIT"
+}

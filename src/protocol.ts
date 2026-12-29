@@ -48,5 +48,7 @@ declare module 'orca' {
     sent: SentItem[]
     /** An item answered as sent could not be, in the end. */
     notSent: { id: number; problem: Problem }
+    /** Posted when a Claude Code session says that it moved a card: the board has to be read again. */
+    moved: null
   }
 }

@@ -6,7 +6,8 @@
 // whole window without it), `scene` (board, setup, signin, problem, nocomments) and
 // `slow` (how long each answer takes, in ms). It serves the plugin folder, turning
 // TypeScript into JavaScript as Orca does, and stands for Orca's frame API
-// with tests/sample.ts. `asked` keeps the requests of the panel.
+// with tests/sample.ts. `asked` keeps the requests of the panel, and
+// `say('moved', null)` posts an event of the worker.
 
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -34,7 +35,7 @@ import { sampleWorker } from '/tests/sample.ts'
 const worker = sampleWorker(Date.now(), { scene: ${text('scene')}, slowMs: Number(${text('slow')}) || undefined })
 const kept = {}
 const heard = {}
-Object.assign(window, { asked: worker.asked })
+Object.assign(window, { asked: worker.asked, say: worker.say })
 window.orca = {
   locale: ${text('lang')} || 'en-US',
   on: (event, handler) => ((heard[event] = handler), { dispose() {} }),

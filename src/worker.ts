@@ -7,9 +7,12 @@
 // cost little), then its rows page by page as the panel opens columns. What is
 // read is kept for the next asks; `board` with `fresh` reads it all again.
 
+import { homedir } from 'node:os'
+
 import type { OrcaWorkerApi } from 'orca/worker'
 
 import './protocol'
+import { addressPath } from '../plugin/hooks/api'
 import { basicHeader, createAuth } from './auth'
 import { AzureError, createAzure, organizationName } from './azure'
 import type { Fetch, Raw } from './azure'
@@ -19,12 +22,14 @@ import { commentOf, peopleOf, withMentions } from './comments'
 import type { Board, Item, Place, Problem, Protection, Result, Scope } from './model'
 import { orcaCli, runCli, urlArgument } from './run'
 import { createSend } from './send'
+import { startApi } from './server'
 
 /** What the worker reaches the world through; the tests give their own. */
-export const SOURCES: { fetch: Fetch; run: typeof runCli; now: () => number } = {
+export const SOURCES: { fetch: Fetch; run: typeof runCli; now: () => number; serve: typeof startApi } = {
   fetch: (url, init) => fetch(url, init),
   run: runCli,
   now: Date.now,
+  serve: startApi,
 }
 
 /** A board read this recently is shown again without reading it. */
@@ -59,10 +64,11 @@ export const sprintOf = (iteration: Raw['iteration'] | null, now: number): strin
   return (Number.isNaN(start) || start <= now) && now < finish + 24 * 3600_000 ? iteration.name : null
 }
 
-let stop: () => void = () => {}
+let stop: () => Promise<void> = async () => {}
 
+/** Orca awaits it, for 2 s at most, before the worker stops. */
 export function deactivate() {
-  stop()
+  return stop()
 }
 
 export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
@@ -80,7 +86,24 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
   /** Who is signed in, by organization. */
   const me = new Map<string, string>()
   let isStopped = false
-  stop = () => void (isStopped = true)
+  const api = sources
+    .serve({
+      file: addressPath(homedir()),
+      onMoved() {
+        // A read under way may have started before the move: it is dropped, and the panel asks for another.
+        reading = null
+        orca.panels.post('moved', null)
+      },
+    })
+    .catch(e => {
+      // Without it the panel only waits for its next refresh to show what a session moved.
+      if (!isStopped) orca.log(`Sessions cannot say that they moved a card: ${e instanceof Error ? e.message : String(e)}`)
+      return null
+    })
+  stop = async () => {
+    isStopped = true
+    await (await api)?.close()
+  }
 
   async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
     try {
@@ -297,7 +320,7 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
     attempt(async () => {
       const snap = await current(Infinity)
       const item = details.get(id) ?? fail({ kind: 'missing', detail: String(id) })
-      const got = await send.send(item, snap.board.place.board, to, comment)
+      const got = await send.send(item, { id: snap.board.place.board, name: snap.board.name, team: snap.board.place.team }, to, comment)
       return got.ok ? null : fail(got.problem)
     }),
   )
