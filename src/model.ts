@@ -113,7 +113,10 @@ export type SendTargets = {
 /** Where to send an item: an open agent, a new one in the focused workspace, or a new workspace of a project with an agent started in it. */
 export type SendTo = { kind: 'agent'; terminalId: string } | { kind: 'newAgent'; type: string } | { kind: 'newWorkspace'; type: string; projectId: string }
 
-/** Where an item was sent. Its URL names it: numbers repeat from one organization to another. */
+/** The comment of an item an agent is started from. */
+export type FromComment = Pick<Comment, 'id' | 'author'>
+
+/** Where an item was sent, as a whole or from one of its comments. Its URL names it: numbers repeat from one organization to another. */
 export type SentItem = {
   id: number
   url: string
@@ -123,6 +126,8 @@ export type SentItem = {
   title: string
   workspaceId: string
   terminalId: string | null
+  /** The comment it was sent from; absent when the item was sent as a whole. */
+  comment?: number
 }
 
 /** Comments an item's page loads at a time. */

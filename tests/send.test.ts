@@ -152,6 +152,21 @@ test('an item sent again is kept once, where it went last', async () => {
   assert.deepEqual((await send.view()).map(s => s.terminalId), ['term-c'])
 })
 
+test('from a comment: the agent does what it asks, then drafts the reply, and each comment keeps where it went', async () => {
+  const comment = { id: 9, author: 'Grace\n Hopper' }
+  const prompt = promptFor(ITEM, comment)
+  assert.ok(prompt.startsWith(PROMPT))
+  assert.match(prompt, /act on comment 9 by Grace Hopper: do what it asks.*draft a reply.*before you publish it\./)
+  const { send, acts } = sender()
+  await send.send(ITEM, 'b1', { kind: 'agent', terminalId: 'term-a' })
+  await send.send(ITEM, 'b1', { kind: 'agent', terminalId: 'term-c' }, comment)
+  assert.deepEqual(acts()[1], ['terminal.sendText', { terminalId: 'term-c', text: prompt, enter: true }])
+  assert.deepEqual((await send.view()).map(s => [s.terminalId, s.comment]), [['term-a', undefined], ['term-c', 9]])
+  await send.show(ITEM.url, 9)
+  await send.show(ITEM.url)
+  assert.deepEqual(acts().slice(2), [['terminal.focus', { terminalId: 'term-c' }], ['terminal.focus', { terminalId: 'term-c' }]])
+})
+
 test('shows the agent an item went to, or its workspace once its terminal is closed', async () => {
   const gone = () => Promise.reject(hostError('action_failed', 'No such terminal'))
   const show = async (answers: Record<string, unknown> = {}) => {

@@ -52,6 +52,16 @@ test('a page: every field, then the comments, and no tab', () => {
   assert.match(html, /data-a="publish"[^>]* disabled>/)
 })
 
+test('a comment hands itself to an agent, says where it went, and opens the menu on the page', () => {
+  const sent = [{ id: 7, url: item.url, board: 'b1', title: 'Agent x', workspaceId: 'w1', terminalId: 't1', comment: 2 }]
+  const html = sheetView({ ...view, sent, sending: { id: 7, comment: { id: 1, author: 'Grace' }, targets: null, type: null } }, sheet())
+  assert.match(html, /data-comment="1" data-f="hand-c1" aria-haspopup="menu" aria-expanded="true"/)
+  assert.match(html, /data-comment="2" data-f="hand-c2" aria-haspopup="menu" aria-expanded="false"/)
+  assert.equal((html.match(/data-a="show-sent"/g) ?? []).length, 1)
+  assert.match(html, /data-f="tto-c2"/)
+  assert.match(html, /class="pop send"/)
+})
+
 test('a page while its comments are read, without any, or when they cannot be', () => {
   assert.match(sheetView(view, sheet({ comments: null })), /Reading…/)
   assert.match(sheetView(view, sheet({ comments: { comments: [], total: 0 } })), /No comment yet\./)

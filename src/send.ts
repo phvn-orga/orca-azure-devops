@@ -5,7 +5,7 @@
 
 import type { OrcaWorkerApi } from 'orca/worker'
 
-import type { AgentState, Item, Problem, Result, SendTargets, SendTo, SentItem } from './model'
+import type { AgentState, FromComment, Item, Problem, Result, SendTargets, SendTo, SentItem } from './model'
 import { orcaCli } from './run'
 import type { runCli } from './run'
 
@@ -18,9 +18,15 @@ const ANSWER_MS = 25_000
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
-/** The agent reads the item itself: it names it by its number and its link, and says what to read first. */
-export const promptFor = (item: Pick<Item, 'id' | 'title' | 'url'>) =>
-  `Work on the Azure DevOps work item #${item.id} "${oneLine(item.title)}" (${item.url}). Read its description, its acceptance criteria and its comments first.`
+/**
+ * The agent reads the item itself: it names it by its number and its link, and says what to read first.
+ * Started from a comment, it does what the comment asks, and replies only once that is done.
+ */
+export const promptFor = (item: Pick<Item, 'id' | 'title' | 'url'>, comment?: FromComment) => {
+  const prompt = `Work on the Azure DevOps work item #${item.id} "${oneLine(item.title)}" (${item.url}). Read its description, its acceptance criteria and its comments first.`
+  if (!comment) return prompt
+  return `${prompt} Then act on comment ${comment.id} by ${oneLine(comment.author)}: do what it asks, which may take work before any answer. When that is done, draft a reply to the comment and show it to me before you publish it.`
+}
 
 /** A workspace's name from an item: its number, then its title cut at a word. A slash would nest its branch. */
 export const nameFor = (item: Pick<Item, 'id' | 'title'>): string => {
@@ -75,11 +81,11 @@ export function createSend(o: SendOptions) {
   const problemOf = (e: unknown): Problem => ({ kind: 'orca', detail: e instanceof Error ? e.message : String(e) })
 
   /** Does the sending; the message of what it throws is a code `sayProblem` knows, or Orca's own words. */
-  const deliver = async (item: Item, board: string, to: SendTo): Promise<void> => {
-    const prompt = promptFor(item)
+  const deliver = async (item: Item, board: string, to: SendTo, comment?: FromComment): Promise<void> => {
+    const prompt = promptFor(item, comment)
     const add = async (where: Pick<SentItem, 'title' | 'workspaceId' | 'terminalId'>) => {
       await ready
-      change([...sent.filter(s => s.url !== item.url), { id: item.id, url: item.url, board, ...where }])
+      change([...sent.filter(s => s.url !== item.url || s.comment !== comment?.id), { id: item.id, url: item.url, board, ...where, ...(comment ? { comment: comment.id } : {}) }])
     }
     if (to.kind === 'newWorkspace') {
       const project = (await host.call('project.list')).projects.find(p => p.id === to.projectId)
@@ -119,9 +125,9 @@ export function createSend(o: SendOptions) {
       }
     },
 
-    async send(item: Item, board: string, to: SendTo): Promise<Result<null>> {
+    async send(item: Item, board: string, to: SendTo, comment?: FromComment): Promise<Result<null>> {
       let isAnswered = false
-      const done = deliver(item, board, to).then(
+      const done = deliver(item, board, to, comment).then(
         (): Result<null> => ({ ok: true, value: null }),
         (e): Result<null> => {
           if (isAnswered) o.onLate(item.id, problemOf(e))
@@ -141,10 +147,13 @@ export function createSend(o: SendOptions) {
       return sent
     },
 
-    /** Brings the agent an item went to to the front, or its workspace when its terminal is closed. */
-    async show(url: string): Promise<Result<null>> {
+    /**
+     * Brings the agent an item went to to the front, or its workspace when its terminal is closed.
+     * Without a comment, the last place the item went.
+     */
+    async show(url: string, comment?: number): Promise<Result<null>> {
       await ready
-      const s = sent.find(x => x.url === url)
+      const s = sent.filter(x => x.url === url && (comment === undefined || x.comment === comment)).pop()
       if (!s) return { ok: false, problem: { kind: 'orca', detail: 'agentGone' } }
       const open = () => host.call('workspace.open', { workspaceId: s.workspaceId })
       try {
