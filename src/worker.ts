@@ -293,14 +293,14 @@ export default function activate(orca: OrcaWorkerApi, sources = SOURCES): void {
   )
 
   panels.handle('item.targets', () => send.targets())
-  panels.handle('item.send', ({ id, to }) =>
+  panels.handle('item.send', ({ id, to, comment }) =>
     attempt(async () => {
       const snap = await current(Infinity)
       const item = details.get(id) ?? fail({ kind: 'missing', detail: String(id) })
-      const got = await send.send(item, snap.board.place.board, to)
+      const got = await send.send(item, snap.board.place.board, to, comment)
       return got.ok ? null : fail(got.problem)
     }),
   )
   panels.handle('sent', () => send.view())
-  panels.handle('sent.show', ({ url }) => send.show(url))
+  panels.handle('sent.show', ({ url, comment }) => send.show(url, comment))
 }

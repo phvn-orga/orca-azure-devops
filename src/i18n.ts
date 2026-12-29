@@ -45,6 +45,7 @@ const EN = {
   fields: { 'Microsoft.VSTS.Common.Priority': 'Priority', 'System.BoardLane': 'Lane', 'System.Tags': 'Tags' } as Record<string, string>,
   // Handing an item to an agent
   hand: 'Hand to an agent',
+  handComment: (name: string) => `Hand the comment by ${name} to an agent`,
   readingAgents: 'Reading the open agents…',
   sendTo: 'Send to',
   newAgent: 'New agent',
@@ -144,6 +145,7 @@ const FR: Words = {
   no: 'Non',
   fields: { 'Microsoft.VSTS.Common.Priority': 'Priorité', 'System.BoardLane': 'Couloir', 'System.Tags': 'Tags' },
   hand: 'Confier à un agent',
+  handComment: name => `Confier le commentaire de ${name} à un agent`,
   readingAgents: 'Lecture des agents ouverts…',
   sendTo: 'Envoyer à',
   newAgent: 'Nouvel agent',

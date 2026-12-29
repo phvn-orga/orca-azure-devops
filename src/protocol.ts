@@ -1,5 +1,5 @@
 // The panel <-> worker contract, declared once: both sides read it.
-import type { Board, BoardSummary, Comments, Connection, Item, Page, Person, Place, Problem, Result, Scope, SendTargets, SendTo, SentItem } from './model'
+import type { Board, BoardSummary, Comments, Connection, FromComment, Item, Page, Person, Place, Problem, Result, Scope, SendTargets, SendTo, SentItem } from './model'
 
 export {}
 
@@ -36,12 +36,12 @@ declare module 'orca' {
     people: { input: { query: string }; output: Result<Person[]> }
     /** What the send menu offers now. */
     'item.targets': { output: SendTargets }
-    /** Hands an item to an agent and keeps where it went. */
-    'item.send': { input: { id: number; to: SendTo }; output: Result<null> }
+    /** Hands an item to an agent, as a whole or from one of its comments, and keeps where it went. */
+    'item.send': { input: { id: number; to: SendTo; comment?: FromComment }; output: Result<null> }
     /** Where the items sent went. */
     sent: { output: SentItem[] }
     /** Brings the agent an item was sent to to the front. */
-    'sent.show': { input: { url: string }; output: Result<null> }
+    'sent.show': { input: { url: string; comment?: number }; output: Result<null> }
   }
   interface PluginPanelEvents {
     /** Posted when where the items went changes. */

@@ -44,6 +44,10 @@ export const tabs = (v: BoardView) => {
   ).join('')}</div>`
 }
 
+/** Names where something went; a press shows it. `data` says what it was. */
+export const sentTo = (sent: SentItem, data: string, words: Words) =>
+  `<button class="tto" data-a="show-sent" ${data}${attr('title', words.showSent(sent.title))}${attr('aria-label', words.showSent(sent.title))}>${icon('bot', 12)}<span class="el">${esc(sent.title)}</span></button>`
+
 export const row = (v: BoardView, item: Item) => {
   const { words, board } = v
   const isOpen = v.openItems.has(item.id)
@@ -53,10 +57,11 @@ export const row = (v: BoardView, item: Item) => {
   const av = `<span class="av${item.assignee ? (item.isMine ? ' me' : '') : ' nobody'}"${attr('title', who)}${attr('aria-label', who)}>${esc(face)}</span>`
   const talk = item.comments ? `<span class="cc"${attr('title', words.commentCount(item.comments))}${attr('aria-label', words.commentCount(item.comments))}>${icon('message-square', 12, 2)}${item.comments}</span>` : ''
   const button = `<button class="tsk" data-a="item" data-id="${item.id}" data-f="tsk-${item.id}" aria-expanded="${isOpen}" style="--c:${esc(colour)}"><span class="ty" aria-hidden="true"></span><span><b>${esc(item.title)}</b><small><span class="k">${esc(item.type)}</span><span>#${item.id} · ${esc(item.area)}</span>${talk}</small></span><span class="v">${esc(ago(item.changedAt, v.now, words))}${av}<span class="cv">${icon('chevron-right', 14, 2.2)}</span></span></button>`
-  const isSending = v.sending?.id === item.id
+  const isSending = v.sending?.id === item.id && !v.sending.comment
   const hand = `<button class="hand" data-a="hand" data-id="${item.id}" data-f="hand-${item.id}" aria-haspopup="menu" aria-expanded="${isSending}"${attr('title', words.hand)}${attr('aria-label', `${words.hand}: #${item.id}`)}>${icon('bot', 14)}</button>`
-  const sent = v.sent.find(s => s.url === item.url)
-  const to = sent ? `<button class="tto" data-a="show-sent" data-id="${item.id}" data-f="tto-${item.id}"${attr('title', words.showSent(sent.title))}${attr('aria-label', words.showSent(sent.title))}>${icon('bot', 12)}<span class="el">${esc(sent.title)}</span></button>` : ''
+  // The row says where the item went last, from it or from one of its comments.
+  const sent = v.sent.filter(s => s.url === item.url).pop()
+  const to = sent ? sentTo(sent, `data-id="${item.id}" data-f="tto-${item.id}"`, words) : ''
   return `<div class="it${isOpen ? ' o' : ''}${isSending ? ' act' : ''}" data-f="it-${item.id}">${button}${hand}${to}${isOpen ? detail(v, item) : ''}</div>`
 }
 

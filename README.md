@@ -14,7 +14,7 @@ Orca reads pull requests from Azure DevOps but not its work items, and a plugin 
 | **Rows** | Type, title, number, area, how many comments, how long since it changed, who has it. A column loads 20 rows at a time. |
 | **A row unfolded** | Where the item stands on the board, a list to move it to another column, a link to open it in Azure DevOps in Orca's browser, its first fields, and a button to its details. |
 | **The details of an item** | All its short fields that hold something, those your team added first, then its comments, newest first, and a box to write one. |
-| **The robot on a row** | Hands the item to an agent. Once handed over, the row names the agent or the workspace it went to, and a press on that name shows it. |
+| **The robot on a row or a comment** | Hands the item to an agent, as a whole or from that comment. Once handed over, the row or the comment names the agent or the workspace it went to, and a press on that name shows it. |
 | **Status bar** | The organization and project, when the board was read, and a button to read it again. While the panel is open it reads the board again every three minutes. |
 
 The panel takes the colours of your Orca theme, and speaks French when Orca does.
@@ -32,6 +32,8 @@ Only people your organization already knows are offered. Pictures show as links,
 The menu offers the agents open in the focused workspace, a new agent there, and a new workspace of one of your Git projects, named after the item, with an agent started in it. An agent that waits for your answer is refused: it would take the prompt as that answer.
 
 The agent gets the item's number, title and link, and is told to read its description, its acceptance criteria and its comments first. It reads them itself, so it needs its own access to Azure DevOps, such as its MCP server or the Azure CLI. Handing an item over changes nothing in Azure DevOps.
+
+From a comment, the agent is also told to do what that comment asks, then to draft a reply and show it to you before publishing it.
 
 The panel remembers where an item went until it reaches the last column or leaves the board.
 

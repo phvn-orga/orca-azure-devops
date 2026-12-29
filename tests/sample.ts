@@ -158,11 +158,11 @@ export function sampleWorker(now: number, options: { scene?: string; slowMs?: nu
     },
     people: ({ query }: { query: string }) => ok(PEOPLE.filter(p => p.name.toLowerCase().split(' ').some(n => n.startsWith(query.toLowerCase())))),
     'item.targets': () => targets,
-    'item.send': ({ id: handed, to }: { id: number; to: SendTo }) => {
+    'item.send': ({ id: handed, to, comment }: { id: number; to: SendTo; comment?: { id: number } }) => {
       const agent = to.kind === 'agent' ? targets.agents.find(a => a.terminalId === to.terminalId) : undefined
       if (agent?.state === 'waiting') return { ok: false, problem: { kind: 'orca', detail: 'agentAsks' } }
       const { url, title } = items.find(i => i.id === handed)!
-      sent = [...sent.filter(s => s.url !== url), { id: handed, url, board: 'b1', title: agent?.title ?? (to.kind === 'newAgent' ? to.type : `${handed} ${title}`), workspaceId: 'w1', terminalId: 't1' }]
+      sent = [...sent.filter(s => s.url !== url || s.comment !== comment?.id), { ...(comment ? { comment: comment.id } : {}), id: handed, url, board: 'b1', title: agent?.title ?? (to.kind === 'newAgent' ? to.type : `${handed} ${title}`), workspaceId: 'w1', terminalId: 't1' }]
       heard.sent?.(sent)
       return ok(null)
     },

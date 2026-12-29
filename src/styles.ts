@@ -131,6 +131,10 @@ svg.i { flex: none; display: block; }
 .cm .av { flex: none; }
 .rep { font-size: 12px; font-weight: 550; color: var(--mut); border-radius: var(--rs); transition: color var(--mo); }
 .rep:hover { color: var(--fg); }
+.cma { display: flex; align-items: center; gap: 8px; }
+.give { display: grid; place-items: center; width: 24px; height: 22px; border-radius: var(--rs); color: var(--mut); transition: background-color var(--mo), color var(--mo); }
+.give:hover, .give[aria-expanded=true] { background: var(--fill); color: var(--fg); }
+.cma .tto { min-width: 0; max-width: none; margin: 0; }
 /* What someone wrote */
 .md { margin: 6px 0; line-height: 1.5; }
 .md > :first-child { margin-top: 0; }

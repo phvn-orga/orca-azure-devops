@@ -118,13 +118,14 @@ function drawNow() {
   for (const select of document.querySelectorAll<HTMLSelectElement>('select[data-sel]')) if (select.value !== select.dataset.sel) select.value = select.dataset.sel ?? ''
 }
 
-const handOf = (id: number) => $(`[data-f="hand-${id}"]`)
+/** The button that opened the send menu: a row's, or a comment's. */
+const handOf = ({ id, comment }: Sending) => $(`[data-f="hand-${comment ? `c${comment.id}` : id}"]`)
 
-/** Puts the send menu under its row's button, or over it where there is more room; closes it once the row is gone. */
+/** Puts the send menu under its button, or over it where there is more room; closes it once the button is gone. */
 function placeSending() {
   const menu = $('.pop.send')
   if (!sending || !menu) return
-  const from = handOf(sending.id)?.getBoundingClientRect()
+  const from = handOf(sending)?.getBoundingClientRect()
   if (!from) {
     sending = null
     return draw()
@@ -265,14 +266,15 @@ function enterSending() {
 
 function closeSending(isFocused = false) {
   if (!sending) return
-  const { id } = sending
+  const closed = sending
   sending = null
   drawNow()
-  if (isFocused) handOf(id)?.focus({ preventScroll: true })
+  if (isFocused) handOf(closed)?.focus({ preventScroll: true })
 }
 
-async function openSending(id: number) {
-  const mine: Sending = { id, targets: null, type: null }
+async function openSending(id: number, commentId?: number) {
+  const from = sheet?.comments?.comments.find(c => c.id === commentId)
+  const mine: Sending = { id, ...(from ? { comment: { id: from.id, author: from.author } } : {}), targets: null, type: null }
   sending = mine
   enterSending()
   mine.targets = await orca.plugin.request('item.targets').catch(() => ({ agents: [], types: [], projects: [] }))
@@ -281,9 +283,9 @@ async function openSending(id: number) {
 
 async function sendTo(to: SendTo, name: string) {
   if (!sending) return
-  const { id } = sending
+  const { id, comment } = sending
   closeSending(true)
-  const got = await ask(orca.plugin.request('item.send', { id, to }))
+  const got = await ask(orca.plugin.request('item.send', { id, to, ...(comment ? { comment } : {}) }))
   if (got.ok) toast(words.sent(name), true)
   else toast(words.notSent(id, sayProblem(got.problem, words)))
 }
@@ -320,6 +322,7 @@ function closeSheet() {
   if (!sheet) return
   const { id } = sheet.item
   sheet = null
+  sending = null
   drawNow()
   const scroll = $('#scroll')
   if (scroll) scroll.scrollTop = boardTop
@@ -445,10 +448,10 @@ function onCommentKey(e: KeyboardEvent): boolean {
   return true
 }
 
-async function showSent(id: number) {
-  const url = itemById(id)?.url
+async function showSent(id: number, comment?: number) {
+  const url = itemById(id)?.url ?? (sheet?.item.id === id ? sheet.item.url : undefined)
   if (!url) return
-  const got = await ask(orca.plugin.request('sent.show', { url }))
+  const got = await ask(orca.plugin.request('sent.show', { url, ...(comment === undefined ? {} : { comment }) }))
   if (!got.ok) toast(sayProblem(got.problem, words))
 }
 
@@ -588,9 +591,10 @@ function onClick(e: MouseEvent) {
   if (!button || button.hasAttribute('disabled')) return
   const { a, v = '', id = '' } = button.dataset
   const targets = sending?.targets
+  const comment = button.dataset.comment === undefined ? undefined : Number(button.dataset.comment)
   switch (a) {
     case 'hand':
-      return sending?.id === Number(id) ? closeSending(true) : void openSending(Number(id))
+      return sending?.id === Number(id) && sending.comment?.id === comment ? closeSending(true) : void openSending(Number(id), comment)
     case 'workspace':
       if (!sending) return
       sending.type = v || null
@@ -603,7 +607,7 @@ function onClick(e: MouseEvent) {
       if (!sending?.type) return
       return void sendTo({ kind: 'newWorkspace', type: sending.type, projectId: v }, words.aNewWorkspace(targets?.projects.find(p => p.id === v)?.name ?? v))
     case 'show-sent':
-      return void showSent(Number(id))
+      return void showSent(Number(id), comment)
     case 'scope':
       return pickScope(v as Scope)
     case 'fold': {
@@ -694,7 +698,7 @@ function onInput(e: Event) {
 function onKey(e: KeyboardEvent) {
   const isWriting = (e.target as HTMLElement).id === 'comment'
   if (isWriting) return onCommentKey(e) ? e.preventDefault() : undefined
-  if (e.key === 'Escape' && sheet && mode === 'board') return closeSheet()
+  if (e.key === 'Escape' && sheet && mode === 'board') return sending ? closeSending(true) : closeSheet()
   if (e.key === 'Escape' && isMenuOpen) {
     isMenuOpen = false
     draw()
@@ -742,8 +746,8 @@ async function start() {
   document.addEventListener('input', onInput)
   document.addEventListener('change', onChange)
   document.addEventListener('keydown', onKey)
-  // The rows moved under the send menu.
-  document.addEventListener('scroll', e => (e.target as Element).id === 'scroll' && closeSending(), { capture: true, passive: true })
+  // What the send menu hangs from moved under it.
+  document.addEventListener('scroll', e => ['scroll', 'sheet'].includes((e.target as Element).id) && closeSending(), { capture: true, passive: true })
   addEventListener('resize', placeSending)
   orca.plugin.on('sent', next => {
     sent = next

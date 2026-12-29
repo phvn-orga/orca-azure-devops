@@ -5,10 +5,10 @@ import { ago, esc } from './format'
 import type { Words } from './i18n'
 import { icon } from './icons'
 import type { IconName } from './icons'
-import type { AgentState, SendTargets } from './model'
+import type { AgentState, FromComment, SendTargets } from './model'
 
-/** The menu open: whose item, what it offers (null until the worker answered), and the agent a new workspace starts with (null outside that step). */
-export type Sending = { id: number; targets: SendTargets | null; type: string | null }
+/** The menu open: whose item, from which comment if from one, what it offers (null until the worker answered), and the agent a new workspace starts with (null outside that step). */
+export type Sending = { id: number; comment?: FromComment; targets: SendTargets | null; type: string | null }
 
 const STATE: Record<AgentState, [colour: string, label: keyof Words['agentState']]> = {
   working: ['var(--good)', 'working'],
